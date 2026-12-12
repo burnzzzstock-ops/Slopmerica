@@ -1048,6 +1048,7 @@ export class Game {
     this.post.setQuality(next);
     this.water.setQuality(next.name);
     this.roads.setFineDetail(name === 'high' || name === 'ultra');
+    this.groundDetail.setFineDetail(name === 'high' || name === 'ultra');
     this.waterRefraction.setQuality(next.name);
     this.godRays.setQuality(next.name);
     this.shadows.setQuality(next);

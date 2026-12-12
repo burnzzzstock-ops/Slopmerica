@@ -35,6 +35,44 @@ try {
   renderer.shadowMap.autoUpdate = true;
   scene.onBeforeRender(renderer, scene, camera);
   assert.ok(shader.uniforms.uCSMViewToShadow.value.equals(new THREE.Matrix4()));
+  // Reproduce five seconds of a stationary Low camera. Simulate completion
+  // of each shadow pass so the next frame sees the same flags as WebGL.
+  const { STEP_SECONDS } = await server.ssrLoadModule('/src/core/time.ts');
+  shadows.setQuality(QUALITY.low);
+  const lights = shadows.csm.lights;
+  for (const light of lights) light.shadow.map = new THREE.WebGLRenderTarget(1, 1);
+  const submit = (time, quietNext = false) => {
+    const old = lights.map(light => light.matrixWorld.clone());
+    shadows.prepareFrame(time, quietNext ? 1 / 60 : 0);
+    scene.onBeforeRender(renderer, scene, camera);
+    return lights.map((light, index) => {
+      const draw = light.shadow.needsUpdate;
+      if (!draw) assert.ok(light.matrixWorld.equals(old[index]), 'Cached light moved away from its depth map');
+      light.shadow.needsUpdate = false;
+      return Number(draw);
+    });
+  };
+  for (const start of [0, 1, 5]) {
+    camera.position.z += .01; camera.updateMatrixWorld();
+    assert.deepEqual(submit(start), [1, 1]);
+    const last = [0, 0], counts = [0, 0];
+    let owed = 0, time = start;
+    // One extra quiet frame lets the last scheduled near pass finish.
+    for (let i = 1; i <= 301; i++) {
+      time += 1 / 60; owed += 1 / 60;
+      const stepped = owed >= STEP_SECONDS - 1e-9;
+      if (stepped) owed -= STEP_SECONDS;
+      const draws = submit(time, stepped);
+      assert.ok(draws[0] + draws[1] <= (stepped ? 0 : 1), 'Low shadow work piled up on a busy frame');
+      draws.forEach((draw, index) => {
+        if (!draw) return;
+        assert.ok(i - last[index] <= (index ? 5 : 3), 'Shadow update delayed by more than one frame');
+        last[index] = i; counts[index]++;
+      });
+    }
+    assert.deepEqual(counts, [150, 75]);
+  }
+  for (const light of lights) light.shadow.dispose();
   material.dispose(); shadows.csm.remove();
   console.log('PASS reflected points use the retained main shadow view and return to exact identity for the main camera');
 } finally { await server.close(); }

@@ -27,7 +27,8 @@ export class CascadeShadows {
   private nextShadowRefresh = [0, 0];
   private frameTime?: number;
   private predictedQuietFrame = 0;
-  private nearDeferred = false;
+  private deferredCascade = -1;
+  private lastFrameTime = 0;
   private lastCameraPosition = new THREE.Vector3();
   private lastCameraRotation = new THREE.Quaternion();
   private lastSunDirection = new THREE.Vector3();
@@ -159,28 +160,29 @@ export class CascadeShadows {
       const refresh = this.frameTime === undefined || lensChanged ||
         !this.lastCameraPosition.equals(camera.position) || !this.lastCameraRotation.equals(camera.quaternion) ||
         this.lastSunDirection.distanceToSquared(this.csm.lightDirection) > .000025;
+      const owed = this.deferredCascade;
+      const dt = this.predictedQuietFrame || now - this.lastFrameTime;
+      this.lastFrameTime = now;
+      this.deferredCascade = -1;
       for (let index = 0; index < this.csm.lights.length; index++) {
         const shadow = this.csm.lights[index].shadow;
         shadow.autoUpdate = false;
         const reset = refresh || !shadow.map || shadow.needsUpdate;
         const due = this.nextShadowRefresh[index];
-        const scheduled = now >= due;
-        shadow.needsUpdate = reset || scheduled;
-        if (index === 0) {
-          // Only move the larger map, and leave 25% headroom before either
-          // cascade's next slot. A newly busy next frame still pays the debt.
-          const clearUntil = Math.min(due + 1 / 30, this.nextShadowRefresh[1]);
-          const defer = scheduled && !reset && !this.nearDeferred && this.predictedQuietFrame > 0 &&
-            now + this.predictedQuietFrame * 1.25 < clearUntil;
-          shadow.needsUpdate = reset || this.nearDeferred || (scheduled && !defer);
-          this.nearDeferred = defer;
-        }
-        // Advance nominal deadlines on their original frame, even if the
-        // near draw moves. A later refresh never shifts either cascade's phase.
+        const interval = index === 0 ? 1 / 30 : 1 / 15;
+        // Accumulating 1/60 and 1/30 separately can split identical deadlines.
+        const late = now - due + 1e-9;
+        const scheduled = late >= 0;
+        // Move one map off a simulation step. Always repay it next frame.
+        // If the other map is due then too, it may take the next free slot.
+        const defer = scheduled && !reset && owed !== index && this.deferredCascade < 0 &&
+          (this.predictedQuietFrame > 0 || owed >= 0) && dt > 0 && dt * 1.25 < Math.min(1 / 30, interval - late);
+        if (defer) this.deferredCascade = index;
+        shadow.needsUpdate = reset || owed === index || (scheduled && !defer);
+        // Keep the original deadlines so moving one draw never shifts the cadence.
         if (reset || scheduled) {
-          const interval = index === 0 ? 1 / 30 : 1 / 15;
           this.nextShadowRefresh[index] = reset ? now + (index === 0 ? interval : interval * .75)
-            : due + (Math.floor((now - due) / interval) + 1) * interval;
+            : due + (Math.floor(late / interval) + 1) * interval;
         }
       }
       this.lastCameraPosition.copy(camera.position);

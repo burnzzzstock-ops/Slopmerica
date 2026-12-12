@@ -74,13 +74,14 @@ const timeUniform = { value: 0 };
  * One material for every part of every vehicle (paint, glass, trim, tyres, lamps): the geometry says which is which through
  * its vertex attributes (models/vehicleKit.ts), the instance says the paint, finish, age, dirt, lamp state and suspension.
  */
-function vehicleMaterial(cabin?: 'touring' | 'commercial'): THREE.MeshPhysicalMaterial {
+function vehicleMaterial(cabin?: 'standard' | 'touring' | 'commercial'): THREE.MeshPhysicalMaterial {
   const material = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.34, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.14 });
   material.onBeforeCompile = (shader) => {
     bindAtmos(shader);
     shader.uniforms.tVehicleAtlas = { value: vehicleDecalAtlas() };
     shader.uniforms.uVehicleNight = nightUniform;
     shader.uniforms.uVehicleTime = timeUniform;
+    if (cabin) shader.uniforms.uCabMode = { value: cabin === 'commercial' ? 2 : cabin === 'touring' ? 1 : 0 };
     shader.uniforms.uGlow = GLOW;
     bindLamps(shader);
     shader.uniforms.uCarSheen = CAR_SHEEN;
@@ -128,7 +129,7 @@ ${LAMP_PARS}
 varying vec4 vTint; varying vec4 vLook; varying vec4 vMisc;
 varying vec3 vPaint, vLocal, vVehWorld, vVehWorldNormal, vLocalN;
 varying float vZone; varying vec2 vVehUv;
-${cabin ? 'varying vec3 vCabToEye;' + CABIN_GLASS : ''}
+${cabin ? 'uniform int uCabMode; varying vec3 vCabToEye;' + CABIN_GLASS : ''}
 ${CLOUD_GLSL}
 float vehicleHash(vec3 p) { vec3 p3 = fract(p * 0.1031); p3 += dot(p3, p3.zyx + 31.32); return fract((p3.x + p3.y) * p3.z); }
 float vehicleNoise(vec3 p) {
@@ -310,7 +311,8 @@ if (zn < 5.0 || (zn > 12.0 && zn < 13.0) || (zn > 15.0 && zn < 16.0)) {
   float vReflect = max(vGloss * vDark, zn > 14.5 ? 0.65 : 0.0);
   totalEmissiveRadiance += vPool * vReflect * (uCarSheen.x * vUp + uCarSheen.y * pow(vFres, 3.0) + uCarSheen.z * vSide);
 }`)
-      .replace('#include <opaque_fragment>', cabin ? (cabin === 'touring' ? TOURING_FINISH : COMMERCIAL_GLASS) + '\n#include <opaque_fragment>' : `
+      .replace('#include <opaque_fragment>', `
+${cabin ? `if (uCabMode == 2) { ${COMMERCIAL_GLASS} } else if (uCabMode == 1) { ${TOURING_FINISH} } else` : ''}
 if (zn >= 1.0 && zn < 2.0) {
   vec3 viewToEye = normalize(cameraPosition - vVehWorld);
   vec3 paneNormal = normalize(vVehWorldNormal);
@@ -345,11 +347,14 @@ if (zn >= 1.0 && zn < 2.0) {
 #include <opaque_fragment>`)
       .replace('#include <lights_fragment_end>', cloudShadowChunk('vVehWorld'));
   };
-  material.customProgramCacheKey = () => cabin ? `aa-vehicle-${cabin}-v1` : 'aa-vehicle-unified-v7';
+  // The first ordinary vehicle also links the PC cabin paths. Mode is a
+  // per-material uniform, so a truck entering view cannot force a new link.
+  material.customProgramCacheKey = () => cabin ? 'aa-vehicle-cabins-v2' : 'aa-vehicle-unified-v7';
   return material;
 }
 
 const MATERIAL = vehicleMaterial();
+let streetMaterial: THREE.MeshPhysicalMaterial | undefined;
 let touringMaterial: THREE.MeshPhysicalMaterial | undefined;
 let commercialMaterial: THREE.MeshPhysicalMaterial | undefined;
 const PICK_MATERIAL = new THREE.MeshBasicMaterial();
@@ -485,6 +490,7 @@ export class VehicleRenderer {
   private lodClose = 46; private lodNear = 180; private lodCull = 1500;
   private lodOverride = -1;
   private detailedClose = false;
+  private bodyMaterial = MATERIAL;
   private lastFlush = 0; private dt = 1 / 60;
   private rngState = 0x9e3779b1; private addCount = 0;
   private pending: string[] = [];
@@ -538,7 +544,7 @@ export class VehicleRenderer {
     // start-up builds only the near and far levels of each kind's base model (the close level, and the other variants, come in on demand)
     const nearModel = buildModelLod(kind, spec, base.id, 1);
     const farModel = buildModelLod(kind, spec, base.id, 2);
-    const far = makeLod(`vehicle-${kind}-far`, farModel.geometry, this.perKind, false);
+    const far = makeLod(`vehicle-${kind}-far`, farModel.geometry, this.perKind, false, this.bodyMaterial);
     far.mesh.onBeforeRender = this.captureCamera;
     this.object.add(far.mesh);
     const pickGeometry = new THREE.BoxGeometry(spec.width, spec.height, spec.length);
@@ -560,7 +566,7 @@ export class VehicleRenderer {
     const have = kb.variants.get(id);
     if (have) return have;
     const m = near ?? buildModelLod(kb.kind, VEHICLE_SPECS[kb.kind], id, 1);
-    const nearLod = makeLod(`vehicle-${id}-near`, m.geometry, this.perKind, true);
+    const nearLod = makeLod(`vehicle-${id}-near`, m.geometry, this.perKind, true, this.bodyMaterial);
     nearLod.mesh.onBeforeRender = this.captureCamera;
     this.object.add(nearLod.mesh);
     const vb: VariantBatch = { id, kind: kb.kind, lamps: m.lamps, wheelRadius: m.wheelRadius, nearTriangles: m.triangles, closeTriangles: 0, near: nearLod };
@@ -571,7 +577,7 @@ export class VehicleRenderer {
   /** Build a model's close-range level of detail (its own mesh): one per frame at most, so a first close-up doesn't stall a frame. */
   private buildClose(vb: VariantBatch, detailed = false): void {
     const m = buildModelLod(vb.kind, VEHICLE_SPECS[vb.kind], vb.id, 0, detailed);
-    let material = MATERIAL;
+    let material = this.bodyMaterial;
     if (detailed && vb.kind === 'suv') material = touringMaterial ??= withVisualRandom(() => vehicleMaterial('touring'));
     if (detailed && (vb.kind === 'semi' || vb.kind === 'boxTruck')) material = commercialMaterial ??= withVisualRandom(() => vehicleMaterial('commercial'));
     const close = makeLod(`vehicle-${vb.id}-${detailed ? 'detail' : 'close'}`, m.geometry, Math.min(this.perKind, detailed ? 12 : 48), true, material);
@@ -743,6 +749,16 @@ export class VehicleRenderer {
   /** Game supplies observations before Traffic.draw; flush consumes its already interpolated shown poses. */
   observeTraffic(cars: readonly Car[], camera: THREE.Camera, alpha: number, quality: Quality['name']): void {
     const detailed = quality === 'high' || quality === 'ultra';
+    if (detailed !== this.detailedClose) {
+      this.bodyMaterial = detailed ? streetMaterial ??= withVisualRandom(() => vehicleMaterial('standard')) : MATERIAL;
+      for (const batch of this.batches.values()) {
+        batch.far.mesh.material = this.bodyMaterial;
+        for (const v of batch.variants.values()) {
+          v.near.mesh.material = this.bodyMaterial;
+          if (v.close) v.close.mesh.material = this.bodyMaterial;
+        }
+      }
+    }
     if (!detailed && this.detailedClose) {
       this.detailQueue.length = 0;
       for (const batch of this.batches.values()) for (const v of batch.variants.values()) if (v.detailed) {

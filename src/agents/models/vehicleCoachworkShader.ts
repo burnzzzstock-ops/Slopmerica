@@ -1,4 +1,4 @@
-// Street-only SUV program. Rays are expressed in the moving car's frame in metres.
+// Shared PC cabin functions. Rays are expressed in the moving car's frame in metres.
 export const CABIN_GLASS = /* glsl */ `
 float cushion(vec3 eye, vec3 ray, vec3 center, vec3 size) {
   vec3 p = (eye-center)/size, d = ray/size;

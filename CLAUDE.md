@@ -2,7 +2,7 @@
 
 This file and `CLAUDE.md` have the same content (one is read by Codex, the other by Claude Code). Change both together.
 
-SLOPMERICA is a satirical 3D city builder in the browser: TypeScript, three.js, Vite, no UI framework. The vision is in `docs/GAME_DESIGN.md`; the code is the truth. The owner plays on a phone at the Low preset.
+SLOPMERICA is a satirical 3D city builder in the browser built with TypeScript, three.js and Vite. The vision is in `docs/GAME_DESIGN.md`. The owner mainly plays on PC. Validate the desktop experience on the RTX 5090 and retain the Low phone performance and touch checks.
 
 ## Where things are
 

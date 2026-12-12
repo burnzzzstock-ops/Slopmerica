@@ -11,7 +11,10 @@ A satirical 3D city builder where the goal is everything urban planners warn you
 npm install
 npm run dev            # http://127.0.0.1:5173
 npm run build:single   # dist-single/index.html, one file (about 12 MB, the art packs inside), works offline
+npm run build:visits   # dist-single/Visit the cities.html, with Stillwater Quay, Heron Reach and Cedar Run ready to play offline
 ```
+
+Each visit opens at a preset camera angle and time of day (Stillwater Quay at sunset, Heron Reach at night and Cedar Run on its saved morning clock), then the simulation continues normally.
 
 `#skip&map=florida&mode=sandbox` on the URL skips the title screen (maps: `appalachia`, `norcal`, `florida`; modes: `ponzi`, `sandbox`, `hippie`, `speedrun`).
 

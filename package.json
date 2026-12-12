@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "build:single": "tsc --noEmit && vite build --mode single",
+    "build:visits": "npm run build:single && node scripts/build-visits.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "gate": "node scripts/gate.mjs",

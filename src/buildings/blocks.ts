@@ -1,6 +1,7 @@
 // Building blocks: facade material presets (meters per tile, bays/floors per tile;
 // these must match the painters in art/facades.ts) and multi-storey helpers.
 import type { Rng } from '../core/rng';
+import type { Brand } from '../art/brands';
 import { M, S, Mat, RGB, WHITE, rgb, mulRGB } from './mesh';
 import { GenCtx, hvac, waterTank, mast, dish, rooftopBillboard } from './props';
 import { BILLBOARDS } from '../art/billboards';
@@ -21,7 +22,10 @@ export const FAC = {
   glassC: (r?: Rng, c: C = WHITE) => M('glassC', 12, 15.2, c, { bays: 8, floors: 4, ph: ph(r) }),
   officeBand: (r?: Rng, c: C = WHITE) => M('officeBand', 12, 14.4, c, { bays: 8, floors: 4, ph: ph(r) }),
   neon: (r?: Rng, c: C = WHITE) => M('neonFacade', 12, 14, c, { bays: 4, floors: 4, ph: ph(r) }),
-  storefront: (r?: Rng, c: C = WHITE) => M('storefront', 8, 4, c, { bays: 2, floors: 1, ph: ph(r) }),
+  storefront: (r?: Rng, c: C = WHITE, brand?: Brand) => {
+    const fitness = brand?.kind === 'fitness' || brand?.id === 'planetFatness';
+    return M(fitness ? 'fitnessFront' : 'storefront', 8, 4, c, { bays: 2, floors: 1, ph: ph(r) });
+  },
   officeLow: (r?: Rng, c: C = WHITE) => M('officeLow', 12, 3.6, c, { bays: 4, floors: 1, ph: ph(r) }),
   docks: (c: C = WHITE) => M('docks', 16, 5, c, { bays: 4, floors: 1 }),
   factoryWin: (r?: Rng, c: C = WHITE) => M('factoryWin', 16, 6, c, { bays: 4, floors: 1, ph: ph(r) }),

@@ -187,7 +187,7 @@ function shop(g: GenCtx, b: Brand) {
   const awned = smoke || rng.chance(0.3);
   // graphics (item 3): most shops with a glass front get an awning over it; chosen from the lot's own numbers so no rng draw moves
   const awnedToo = !dollar && (Math.round(x * 7 + bw * 13 + bd * 3) & 3) !== 0;
-  store(g, x - bw / 2, x + bw / 2, z0, z1, dollar ? 5.2 : 4.4, { side, band: dollar ? 0x111111 : hexNum(b.colors[0]), sign: sign(b), signW: Math.min(bw - 0.8, dollar ? 12 : 7), awning: awned || awnedToo ? hexNum(b.colors[0]) : undefined });
+  store(g, x - bw / 2, x + bw / 2, z0, z1, dollar ? 5.2 : 4.4, { front: FAC.storefront(rng, WHITE, b), side, band: dollar ? 0x111111 : hexNum(b.colors[0]), sign: sign(b), signW: Math.min(bw - 0.8, dollar ? 12 : 7), awning: awned || awnedToo ? hexNum(b.colors[0]) : undefined });
   if (smoke) {
     for (let i = 0; i < 2; i++) g.em.push({ kind: 'cigarette', pos: [x - bw / 2 + 1 + i * 1.3, 1.6, z1 + 1] });
     g.em.push({ kind: 'smoke', pos: [x + bw / 2 - 1, 1.7, z1 + 1.2] });
@@ -240,7 +240,7 @@ function strip(g: GenCtx) {
   for (let i = 0; i < n; i++) {
     const a = x0 + i * uw, c = a + uw;
     const vacant = tenants[i] === 'vacant';
-    const front = vacant ? M('rollup', 8, 4, 0xc6c4be, { bays: 2, floors: 1 }) : FAC.storefront(rng);
+    const front = vacant ? M('rollup', 8, 4, 0xc6c4be, { bays: 2, floors: 1 }) : FAC.storefront(rng, WHITE, brandById(tenants[i]));
     mb.poly([[a, 0, bz1], [c, 0, bz1], [c, 4, bz1], [a, 4, bz1]], front);
     mb.poly([[a, 4, bz1], [c, 4, bz1], [c, h, bz1], [a, h, bz1]], wall);
     if (vacant) mb.decal('+z', (a + c) / 2, 1.6, bz1, 2.2, 0.8, S('forLease'));

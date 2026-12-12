@@ -1179,7 +1179,8 @@ export function registerFacades() {
     }
   }, true);
   // storefront: 2 bays x 1 floor, 4m x 4m (strip malls)
-  wall('storefront', 512, 256, (c, w, h, L) => {
+  const shopfront = (name: 'storefront' | 'fitnessFront') => wall(name, 512, 256, (c, w, h, L) => {
+    const fitness = name === 'fitnessFront';
     const rw = rngFor('storefront:w');
     for (let i = 0; i < 2; i++) {
       const x = i * 256;
@@ -1188,7 +1189,7 @@ export function registerFacades() {
         // a lit shop interior, not a white sheet: bright ceiling fixtures,
         // dimmer toward the floor, dark shelving (a solid near-white pane
         // bloomed into a white block at night)
-        const warm = rw.float() < 0.7;
+        const warm = rw.float() < 0.7 && !fitness;
         const ge = c.createLinearGradient(0, 40, 0, 240);
         ge.addColorStop(0, warm ? '#d8b878' : '#b8c8e8');
         ge.addColorStop(0.18, warm ? '#a88a52' : '#8a9ab8');
@@ -1196,15 +1197,15 @@ export function registerFacades() {
         c.fillStyle = ge;
         c.fillRect(x + 14, 40, 228, 200);
         c.fillStyle = 'rgba(0,0,0,0.55)';
-        for (let k = 0; k < 3; k++) c.fillRect(x + 20, 118 + k * 36, 216, 14);
-        paintShopInterior(c, x, true);
+        if (!fitness) for (let k = 0; k < 3; k++) c.fillRect(x + 20, 118 + k * 36, 216, 14);
+        paintShopInterior(c, x, true, fitness);
         c.fillStyle = '#000';
         c.fillRect(x + 125, 40, 6, 200);
         if (door) {
           c.fillRect(x + 150, 90, 4, 150);
           c.fillRect(x + 212, 90, 4, 150);
           c.fillRect(x + 150, 90, 66, 4);
-        } else {
+        } else if (!fitness) {
           c.fillRect(x + 40, 110, 64, 64);
         }
         continue;
@@ -1222,8 +1223,8 @@ export function registerFacades() {
       c.fillRect(x + 14, 40, 228, 200);
       // shelves inside
       c.fillStyle = 'rgba(200,190,160,0.18)';
-      for (let k = 0; k < 3; k++) c.fillRect(x + 20, 120 + k * 36, 216, 6);
-      paintShopInterior(c, x, false);
+      if (!fitness) for (let k = 0; k < 3; k++) c.fillRect(x + 20, 120 + k * 36, 216, 6);
+      paintShopInterior(c, x, false, fitness);
       c.fillStyle = '#2a2c2f';
       c.fillRect(x + 12, 38, 232, 5);
       c.fillRect(x + 125, 40, 6, 200);
@@ -1236,7 +1237,7 @@ export function registerFacades() {
         c.fillStyle = '#c9c9c9';
         c.fillRect(x + 158, 160, 18, 3);
         textFit(c, 'OPEN', x + 40, 70, 60, 22, { family: F.sans, weight: 900, color: '#e63946' });
-      } else {
+      } else if (!fitness) {
         const posters = [['SALE'], ['WE BUY', 'GOLD'], ['NOW', 'HIRING'], ['LOTTO'], ['CASH', 'ONLY'], ['ATM', 'INSIDE']];
         const p = posters[Math.floor(rw.float() * posters.length)];
         c.fillStyle = ['#ffd400', '#ffffff', '#ff6b6b'][Math.floor(rw.float() * 3)];
@@ -1246,6 +1247,8 @@ export function registerFacades() {
     }
     speckle(c, w, h, rngFor('storefront'), 600, 0.08, 0.04, 1.5);
   }, true);
+  shopfront('storefront');
+  shopfront('fitnessFront');
   // officeLow: 4 bays x 1 floor, 3m x 3.6m. Content farms get ring lights.
   wall('officeLow', 512, 256, (c, w, h, L) => {
     const rw = rngFor('officeLow:w');

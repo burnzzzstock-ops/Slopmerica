@@ -1,8 +1,10 @@
 import dayUrl from './storefront/day.webp';
 import nightUrl from './storefront/night.webp';
+import gymDayUrl from './storefront/fitness-day.webp';
+import gymNightUrl from './storefront/fitness-night.webp';
 import hvacUrl from './bakes/hvac-deck.webp';
 
-const urls = { day: dayUrl, night: nightUrl, hvac: hvacUrl };
+const urls = { day: dayUrl, night: nightUrl, gymDay: gymDayUrl, gymNight: gymNightUrl, hvac: hvacUrl };
 type Bake = keyof typeof urls;
 const images: Partial<Record<Bake, HTMLImageElement>> = {};
 
@@ -21,8 +23,8 @@ export async function loadBakedFacades() {
 }
 
 /** The jambs hide portions of one continuous room across both four-metre bays. */
-export function paintShopInterior(ctx: CanvasRenderingContext2D, x: number, emissive: boolean) {
-  const image = emissive ? images.night : images.day;
+export function paintShopInterior(ctx: CanvasRenderingContext2D, x: number, emissive: boolean, fitness: boolean) {
+  const image = fitness ? (emissive ? images.gymNight : images.gymDay) : (emissive ? images.night : images.day);
   if (!image) return;
   ctx.save();
   ctx.globalAlpha = emissive ? 0.93 : 0.76;

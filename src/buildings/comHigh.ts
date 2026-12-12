@@ -34,7 +34,7 @@ function bigBox(g: GenCtx, b: Brand) {
   lotPad(g, mats.asphalt());
   if (W < 16 || D < 16) {
     // cramped infill version: store up front, parking on the roof (lol)
-    store(g, -W / 2 + 0.6, W / 2 - 0.6, -D / 2 + 0.6, D / 2 - 2, 8, { side: WALL.tiltup(), band: hexNum(b.colors[0]), sign: sign(b), signW: W - 2 });
+    store(g, -W / 2 + 0.6, W / 2 - 0.6, -D / 2 + 0.6, D / 2 - 2, 8, { front: FAC.storefront(rng, WHITE, b), side: WALL.tiltup(), band: hexNum(b.colors[0]), sign: sign(b), signW: W - 2 });
     for (let i = 0; i < 3; i++) car(g, -W / 2 + 2 + i * 2.6, -1, 0);
     g.label = `${b.name} Express`;
     return;
@@ -64,9 +64,10 @@ function bigBox(g: GenCtx, b: Brand) {
   mb.articulate(x0, x1, z0, z1, H - 1.7, wall, { sides: ['+z'], gaps, bay: 7, belt: false });
   mb.hband(x0, x1, z0, z1, Math.round(H * 0.55 * 4) / 4, Math.round(H * 0.55 * 4) / 4 + 0.3, wall, 0.14, ['+z'], gaps);
   mb.box(vx - 5, vx + 5, 0, H + 2.5, z1, z1 + 2, { f: band, l: band, r: band, top: ROOF.flat(), b: null });
-  mb.decal('+z', vx, 0, z1 + 2, 6, 3.2, M('storefront', 8, 4, WHITE, { bays: 2, floors: 1 }), 0.05);
+  const entranceGlass = FAC.storefront(undefined, WHITE, b);
+  mb.decal('+z', vx, 0, z1 + 2, 6, 3.2, entranceGlass, 0.05);
   wallSign(g, vx, H - 1.2, z1 + 2.05, 9, sign(b), 2.3);
-  mb.decal('+z', x1 - 4, 0, z1, 5, 3.2, M('storefront', 8, 4, WHITE, { bays: 2, floors: 1 }), 0.05);
+  mb.decal('+z', x1 - 4, 0, z1, 5, 3.2, entranceGlass, 0.05);
   // garden center: fenced yard beside the building
   if (garden) {
     const gc0 = x1 + 0.3, gc1 = W / 2 - 0.5, gz0 = z1 - Math.min(bd - 1, 10);

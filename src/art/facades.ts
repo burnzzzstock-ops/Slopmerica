@@ -903,7 +903,11 @@ export function registerFacades() {
   }, true);
   // Two rooms behind four bays. Keep the frame and paper notices opaque
   // in the light map as well, even where a pendant sits directly behind one.
-  wall('podium', 512, 256, (c, w, h, layer) => {
+  wall('podium', 1024, 256, (c, width, h, layer) => {
+    // Keep both pixels across the original half-width grid so the small
+    // notices and the letters behind the counter survive the night map.
+    const w = 512;
+    c.scale(width/w,1);
     const night = layer === 'e', room = leasingRoom(night);
     const rect = (x: number, y: number, width: number, height: number, color: string) => {
       c.fillStyle = color;
@@ -938,8 +942,10 @@ export function registerFacades() {
     rect(0,h-12,w,2,bronze);
     for (let i=0; i<4; i++) {
       const x = i*128;
-      rect(x,0,5,h,seal);
-      rect(x+1,0,1.5,h,bronze);
+      // The first vertical used to obscure the L in LEASING.
+      const jamb = i === 1 ? x-11 : x;
+      rect(jamb,0,5,h,seal);
+      rect(jamb+1,0,1.5,h,bronze);
       rect(x+65,31,2,h-48,seal);
       rect(x+65,31,.75,h-48,bronze);
       // A brass pull on one of each pair of doors.

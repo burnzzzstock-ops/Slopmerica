@@ -109,8 +109,12 @@ export function midwayCourt(g: GenCtx, left: number, right: number, split: numbe
     mb.boxC(x, 9.93, 1.22, 1.28, .06, .19, stone);
     mb.boxC(x, 9.93, .85, .88, .24, .80, brick);
     mb.boxC(x, 9.93, 1.01, 1.04, 1.03, .14, cream);
-    mb.boxC(x, 9.93, .26, .36, 1.16, .78, dark);
+    // Flared saddles and collars tie the marquee to the masonry in silhouette.
+    mb.boxC(x, 9.93, .65, .65, 1.16, .11, tin);
+    mb.boxC(x, 9.93, .43, .50, 1.26, .47, dark);
+    mb.boxC(x, 9.98, .89, .61, 1.54, .14, red);
   }
+  mb.boxC(signX, 9.99, 19.96, .52, 1.60, .13, tin);
   cabinet(mb, signX, 3.09, signZ, 20.9, 2.89, .66, .37, dark, cream);
   cabinet(mb, signX, 3.09, signZ + .055, 20.64, 2.65, .10, .30, red, red);
   cabinet(mb, signX, 3.09, signZ + .095, 20.41, 2.47, .11, .23, tin, S('lm:cannonSign'));
@@ -150,6 +154,16 @@ export function midwayCourt(g: GenCtx, left: number, right: number, split: numbe
 /** An ornamental county-fair canopy and faded valance above the existing display. */
 export function midwayCanopy(mb: MB, x: number, z: number, top: number) {
   const edge = S('plain', 0xd5c19c), red = S('metal', 0xb85742), green = S('metal', 0x477c73);
+  // County lift. The full-height enclosure meets the observation room and
+  // its paired vertical fins pick up the sunlight even from the street.
+  const shaft = M('metalPanel', 2.3, 3.45, 0x738078);
+  mb.boxC(x, z, 2.21, 2.2, 0, top - 2.62, { side: shaft, top: null });
+  for (const dx of [-1, 1]) {
+    mb.boxC(x + dx * .91, z + 1.24, .14, .41, 1.52, top - 4.18, edge);
+    mb.boxC(x + dx * .70, z + 1.28, .12, .46, 2.62, top - 5.29, green);
+  }
+  cabinet(mb, x, top - 5.63, z + 1.57, 1.49, 5.37, .43, .17, green, S('lm:oneWay'));
+  mb.boxC(x, z, 3.01, 3.01, top - 2.88, .20, { side: red, bottom: green });
   // A glazed belvedere with an opaque waist, real reveal and mullions.
   mb.boxC(x, z, 2.90, 2.90, top - 2.70, .63, { side: green, top: edge });
   mb.boxC(x, z, 2.98, 2.98, top - 2.15, .15, { side: edge, top: green });
@@ -167,7 +181,7 @@ export function midwayCanopy(mb: MB, x: number, z: number, top: number) {
     mb.pop();
   }
   mb.boxC(x, z, 3.48, 3.48, top + .26, .32, { side: green, top: edge, bottom: edge });
-  const e = 1.85, y = top + .62, peak: V3 = [x, y + 1.37, z];
+  const e = 1.85, y = top + .56, peak: V3 = [x, y + 1.37, z];
   const rim: V3[] = [[x - e, y, z + e], [x + e, y, z + e], [x + e, y, z - e], [x - e, y, z - e]];
   for (let i = 0; i < 4; i++) {
     const a = rim[i], b = rim[(i + 1) % 4], mid: V3 = [(a[0] + b[0]) / 2, y, (a[2] + b[2]) / 2];

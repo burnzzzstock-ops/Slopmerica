@@ -24,6 +24,7 @@ export interface StartChoice {
   /** restore came from a loaded file, not this browser's save */
   imported?: boolean;
   visitView?: [x: number, z: number, distance: number, yaw: number, pitch: number];
+  inspectId?: number;
 }
 
 /** A city file someone saved from the bug report sheet (or a backup). */
@@ -200,7 +201,8 @@ export function showTitle(parent: HTMLElement): Promise<StartChoice> {
         const visitView = view?.length === 5 && view.every(Number.isFinite) && view[2] > 0
           ? view as StartChoice['visitView'] : undefined;
         leave();
-        resolve({ map: city.map, mode: city.mode, cityName: city.city, restore: city, imported: true, visitView });
+        const inspectId = Number(included.dataset.inspect) || undefined;
+        resolve({ map: city.map, mode: city.mode, cityName: city.city, restore: city, imported: true, visitView, inspectId });
       });
     });
     el.querySelector('#import')!.addEventListener('click', () => file.click());

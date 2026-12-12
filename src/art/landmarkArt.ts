@@ -84,6 +84,25 @@ export function registerLandmarkArt() {  // ------------------------------------
     c.restore(); textFit(c, 'EST. 1978', w * .27, h * .68, w * .46, h * .08, { family: F.sign, color: '#e5ca91' });
     speckle(c, w, h, rngFor('county seal patina'), 1200, .14, .1, 1.8);
   }, { res: .8 });
+  lm('lm:oneWay', 112, 400, (c, w, h, L) => {
+    const lit = L === 'e';
+    fill(c, w, h, lit ? '#000' : '#7c2a21');
+    if (!lit) {
+      gradV(c, 3, 3, w - 6, h - 6, '#c44b2e', '#77291d');
+      speckle(c, w, h, rngFor('lift enamel'), 430, .16, .16, 2);
+    }
+    c.strokeStyle = lit ? '#c8802b' : '#efc58a';
+    c.lineWidth = 4;
+    c.strokeRect(7, 7, w - 14, h - 14);
+    const gold = lit ? '#ffbd63' : '#fff1bc';
+    c.fillStyle = gold;
+    c.beginPath(); c.moveTo(56, 16); c.lineTo(88, 50); c.lineTo(67, 50);
+    c.lineTo(67, 66); c.lineTo(45, 66); c.lineTo(45, 50); c.lineTo(24, 50); c.fill();
+    for (const [i, letter] of Array.from('ONEWAY').entries()) {
+      textFit(c, letter, 16, 71 + i * 50 + (i >= 3 ? 11 : 0), 80, 49, { family: F.block, color: gold });
+    }
+    for (const x of [30, 56, 82]) { circle(c, x, 226, 3); c.fill(); }
+  }, { emissive: true, res: .8 });
   lm('lm:ticketFin', 96, 320, (c, w, h, L) => {
     fill(c, w, h, L === 'e' ? '#000' : '#a54330');
     c.strokeStyle = L === 'e' ? '#bb793c' : '#f1d797'; c.lineWidth = 4; c.strokeRect(6, 5, w - 12, h - 10);

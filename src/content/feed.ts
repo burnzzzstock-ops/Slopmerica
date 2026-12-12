@@ -97,6 +97,10 @@ const templates: Record<FeedEventKind, readonly string[]> = {
     'Someone at the Slop Cannon permit hearing asked about the return trip. The Cannon Boys handed him a bus schedule.',
     'The Slop Cannon plans show one seat. Zoning made the Cannon Boys explain where the second car would park.',
     'When the Slop Cannon opens I’m sending Mom her casserole dish back. If you live between here and Mom, heads up.',
+    'The Slop Cannon gift shop already has a candle that smells like the woods that used to be here. It’s called BEFORE.',
+    'My husband went to the Slop Cannon zoning hearing to object. He came home with a family pass.',
+    'The Slop Cannon is listed under public transit. I asked where it stops. The clerk got very quiet.',
+    'My realtor just changed “near the proposed Slop Cannon” to “walkable to three counties.”',
   ],
   buildingLeveled: [
     '{building} leveled up. Same parking lot, now with stone veneer.',

@@ -45,6 +45,8 @@ async function boot() {
     if (choice.visitView) game.rts.setView(...choice.visitView, true);
     autosave(game);
     const hud = new Hud(game, app);
+    const subject = choice.inspectId && game.buildings.list.get(choice.inspectId);
+    if (subject) game.select({ kind: 'building', b: subject });
     game.onFrame.push((dt) => hud.update(dt));
     // the hooks the browser tests drive the game through; a player's build has none
     if (DEBUG) {

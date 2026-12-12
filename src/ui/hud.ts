@@ -13,6 +13,7 @@ import { MAX_LEVEL } from '../contracts';
 import type { ToolId } from '../tools/tools';
 import { GRID_BLOCKS, type GridBlock } from '../tools/gridRoads';
 import { FeedPanel } from './feedPanel';
+import { cannonSouvenir } from './cannonSouvenir';
 import { courtText, emergencyToast, toastMs } from './copy';
 import { MERCH_URL, brandById } from '../art/brands';
 import { BUILD, cityFile, crumb, onCapturedError, openBugReport, saveFile, saveMessage } from './bugreport';
@@ -1766,7 +1767,11 @@ export class Hud implements UiSink {
         ${off ? `<p class="in-note in-warn" id="in-link">${uiIcon('status', 'warning', '🚧', 18)} ${esc(g.roadLinkText?.(b) ?? '')}</p>` : ''}
         ${!svc && !off ? `<p class="in-note">${landmarkEffects(b.landmark)}</p>` : ''}
         ${b.landmark === 'slopCannon' ? '<p class="in-blurb">Lost and found: one left boot. For the right boot, call the next county.</p>' : ''}
-        <div class="in-actions">${off ? `<button id="in-road">${uiIcon('toolbar', 'roads', '🛣️', 18)} Draw a road</button>` : ''}<button class="danger" id="in-bulldoze">${uiIcon('toolbar', 'bulldoze', '💣', 18)} Bulldoze</button></div>`;
+        <div class="in-actions">
+          ${b.landmark === 'slopCannon' && b.state === 'active' && !off ? '<button id="in-souvenir">Souvenir photo</button>' : ''}
+          ${off ? `<button id="in-road">${uiIcon('toolbar', 'roads', '🛣️', 18)} Draw a road</button>` : ''}
+          <button class="danger" id="in-bulldoze">${uiIcon('toolbar', 'bulldoze', '💣', 18)} Bulldoze</button>
+        </div>`;
     } else if (sel.kind === 'building' && isZoned(sel.b)) {
       const b = sel.b;
       const brand = brandById(b.brand);
@@ -1858,6 +1863,9 @@ export class Hud implements UiSink {
     }
     this.inspector.innerHTML = `<button class="in-close" id="in-close" aria-label="Close">×</button>${html}`;
     this.inspector.querySelector('#in-close')?.addEventListener('click', () => g.select(null));
+    this.inspector.querySelector('#in-souvenir')?.addEventListener('click', () => {
+      if (sel.kind === 'building') void cannonSouvenir(g, sel.b).catch(() => this.toast('Photo booth out of order. Try again.', true));
+    });
     this.inspector.querySelector('#in-follow')?.addEventListener('click', () => {
       const target: ViewTarget | null = sel.kind === 'car' ? this.rideOf(sel.c) : sel.kind === 'ped' ? { kind: 'person', id: sel.p.id } : null;
       if (!target) return;

@@ -11,10 +11,10 @@ A satirical 3D city builder where the goal is everything urban planners warn you
 npm install
 npm run dev            # http://127.0.0.1:5173
 npm run build:single   # dist-single/index.html, one file (about 12 MB, the art packs inside), works offline
-npm run build:visits   # dist-single/Visit the cities.html, with Stillwater Quay, Heron Reach and Cedar Run ready to play offline
+npm run build:visits   # dist-single/Visit the cities.html with four cities ready to play offline
 ```
 
-Each visit opens at a preset camera angle and time of day (Stillwater Quay at sunset, Heron Reach at night and Cedar Run on its saved morning clock), then the simulation continues normally.
+Visit Stillwater Quay at sunset, Heron Reach at night or Cedar Run in the morning. **Visit the Slop Cannon** opens Malibu Heights at the ticket booth. Choose **Souvenir photo** to take a picture in the current weather, flip through captions and save your favorite as a PNG. The same option appears at any open, connected Slop Cannon in a city you build. Each visit starts with a preset view and the simulation continues normally.
 
 `#skip&map=florida&mode=sandbox` on the URL skips the title screen (maps: `appalachia`, `norcal`, `florida`; modes: `ponzi`, `sandbox`, `hippie`, `speedrun`).
 

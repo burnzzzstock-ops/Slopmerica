@@ -1691,6 +1691,37 @@ a {
   margin-top: 8px;
   font-weight: 800;
 }
+.cannon-print {
+  border: none;
+  background: #13170e;
+  color: #fff6d7;
+  padding: 8px;
+  max-width: 97vw;
+  max-height: 97dvh;
+  text-align: center;
+  box-shadow: 0 12px 64px #000b;
+}
+.cannon-print::backdrop { background: #050805c9; }
+.cannon-print canvas {
+  display: block;
+  width: min(820px, 91vw, calc((96dvh - 106px) * 1440 / 1230));
+  height: auto;
+  margin: auto;
+}
+.print-controls { display: flex; gap: 6px; padding: 9px 0 6px; }
+.print-controls button {
+  flex: 1;
+  font: 800 clamp(13px, 3vw, 16px) Overpass, sans-serif;
+  border: 0;
+  min-height: 44px;
+  color: #151811;
+  background: #fff6d7;
+}
+.print-controls [data-save] { background: #dafe45; }
+.print-controls [data-close] { background: #31342c; color: inherit; }
+.print-controls button:disabled { opacity: .45; }
+.print-controls button:hover { filter: brightness(.9); }
+.cannon-print [role=status] { font: 600 13px Overpass, sans-serif; }
 .in-actions {
   display: flex;
   gap: 6px;

@@ -349,7 +349,24 @@ export function registerLandmarkArt() {  // ------------------------------------
 
   // ---------------------------------------------------------------- Times Square screens (bright by day, glow at night)
   SCREEN_ADS.forEach((id) => {
-    defTile('scr:' + id, 320, 200, (c, w, h) => screen(c, w, h, id), { emissive: true, res: 0.64 });
+    const travel = id === 'noSeats' || id === 'bagFirst';
+    defTile('scr:' + id, 320, 200, (c, w, h, layer) => {
+      const lit = layer === 'e';
+      fill(c,w,h,lit ? '#000' : '#161b20');
+      if (!lit) {
+        gradV(c,1,1,w-2,h-2,'#576165','#2e3337');
+        fill(c,w,1,'#929b9e');
+        for (const x of [4,w-4]) for (const y of [5,h-5]) {
+          c.fillStyle = '#121619';
+          circle(c,x,y,1.4); c.fill();
+        }
+      }
+      c.save();
+      c.translate(7,7);
+      c.scale((w-14)/w,(h-14)/h);
+      screen(c,w,h,id);
+      c.restore();
+    }, { emissive: true, res: travel ? 1.2 : .64, sheet: travel ? 'sat' : 'main' });
   });
 
   // SLOP HQ crown sign (square-ish, lit)
@@ -370,6 +387,28 @@ function pinstripeBand(c: Ctx, x: number, y: number, w: number, h: number) {
 
 function screen(c: Ctx, w: number, h: number, id: string) {
   switch (id) {
+    case 'noSeats':
+    case 'bagFirst': {
+      const bag = id === 'bagFirst';
+      const paper = '#ffe9b9', ink = '#111d26', spot = bag ? '#ffae43' : '#caf046';
+      fill(c,w,h,ink);
+      c.fillStyle = spot;
+      c.fillRect(0,0,w,44);
+      textFit(c, 'SLOP CANNON', 12, 5, 204, 34, { family: F.sign, color: ink, align: 'left' });
+      // The airline's route mark skips the middle stop.
+      c.fillStyle = ink;
+      c.fillRect(230,21,70,3);
+      for (let i=0;i<3;i++) {
+        c.fillStyle = ink;
+        circle(c,233+i*33,22,8); c.fill();
+        if (i===1) { c.fillStyle = spot; circle(c,266,22,4); c.fill(); }
+      }
+      textFit(c, bag ? 'YOUR BAG' : 'NO MIDDLE SEAT.', 12, 54, 296, 52, { family: F.sign, color: paper });
+      textFit(c, bag ? 'LANDED FIRST.' : 'NO SEAT.', 10, 105, 300, 64, { family: F.sign, color: spot });
+      c.fillStyle = spot;
+      for (let x=0;x<w;x+=12) c.fillRect(x,182,7,3);
+      break;
+    }
     case 'slop':
       fill(c, w, h, '#111');
       slopScript(c, w / 2, h * 0.4, w * 0.8, '#efe6cf', { h: h * 0.68 });

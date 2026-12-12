@@ -4,10 +4,11 @@ import { brandById, brandsFor, BRANDS, Brand, Archetype } from '../art/brands';
 import { SCREEN_ADS } from '../art/names';
 import { M, S, Mat, rgb, WHITE, WallGaps } from './mesh';
 import { GenCtx, lotPad, parkingLot, car, tree, wallSign, sideSign, poleSign, dumpster, hvac, flagpole, patch, mats, fence, lampPost, monumentSign, emit } from './props';
-import { FAC, FLOOR, WALL, ROOF, block, roofJunk, neonBlade, capFloors } from './blocks';
+import { FAC, FLOOR, WALL, ROOF, block, roofJunk, capFloors } from './blocks';
+import { marketTop, tenantSigns } from './marketTower';
 import { hexNum, signTile as sign, store } from './comLow';
 import { pickArch } from './archetypes';
-import { towerForm, towerShaft, towerPodium, setback, fitPlate } from './towerForm';
+import { towerForm, towerShaft, towerPodium, setback, fitPlate, shoulderHeight } from './towerForm';
 
 function chooseArch(g: GenCtx): Archetype {
   const { spec } = g;
@@ -268,49 +269,63 @@ function neonTower(g: GenCtx, b: Brand) {
   const floors = capFloors(L5 ? rng.int(20, 30) + (W >= 24 ? 4 : 0) : rng.int(10, 16), fh, W, D, 3 * FLOOR.shop, 8);
   const x0 = -W / 2 + 0.6, x1 = W / 2 - 0.6, z0 = -D / 2 + 0.6, z1 = D / 2 - 1.2;
   const podH = 3 * FLOOR.shop;
+  // Each tenant gets one placement per tower. Keep the same number of
+  // draws, including on wide lots and short roofs.
+  const adverts = [...SCREEN_ADS];
+  const nextAd = () => adverts.splice(rng.int(0,adverts.length-1),1)[0];
   // podium wrapped in screens
   towerPodium(mb, { x0, x1, z0, z1 }, podH, FAC.storefront(rng), FAC.aptBrick(undefined, 0xa89489));
   const nScr = Math.max(1, Math.floor((x1 - x0) / 7));
   const scrW = (x1 - x0) / nScr - 0.4;
   for (let i = 0; i < nScr; i++) {
     const sx = x0 + (i + 0.5) * ((x1 - x0) / nScr);
-    const ad = SCREEN_ADS[(i + rng.int(0, 7)) % SCREEN_ADS.length];
+    const ad = nextAd();
     mb.box(sx - scrW / 2, sx + scrW / 2, 4.3, 4.3 + scrW * 0.62, z1, z1 + 0.3, { f: S('scr:' + ad), side: M('plain', 2, 2, 0x111111), top: M('plain', 2, 2, 0x111111), b: null });
   }
   // shaft with a setback crown
   const legacy = { x0: x0 + (W >= 16 ? 1.5 : 0.3), x1: x1 - (W >= 16 ? 1.5 : 0.3), z0: z0 + 0.5, z1: z1 - (D >= 16 ? 2 : 0.3) };
   const shaft = towerShaft({ x0, x1, z0, z1 }, form);
   const { x0: tx0, x1: tx1, z0: tz0, z1: tz1 } = shaft;
-  const H1 = podH + floors * fh * 0.7, H2 = podH + floors * fh;
+  const H2 = podH + floors * fh;
+  // Lease the same number of large screens as the original 70% shoulder
+  // allowed. Each setback lands on a complete storey above the last screen.
+  const screens = L5 ? Math.min(3, Math.floor((floors*fh*.7 + 1e-6)/12)) : 0;
+  const screenWidth = Math.min(10, (tx1-tx0)*.6);
+  const minFloors = Math.max(2, Math.ceil(screens*12/fh));
+  const tiers = Math.min(floors-1, Math.max(minFloors,Math.round(floors*shoulderHeight(form))));
+  const H1 = podH + tiers*fh;
   // One phase draw for every finish. Towers in the same block need not
   // light the same floor or share a window grid, even on identical lots.
   const finish = Math.imul(spec.seed, 0x9e3779b1) >>> 30;
   const fac = finish === 0 ? FAC.officeBand(rng) : finish === 1 ? FAC.glassC(rng) :
     FAC.neon(rng, finish === 2 ? 0xe2edff : 0xffebd6);
   fac.floorPhase = (spec.seed >>> 5) & 7;
-  block(g, tx0, tx1, tz0, tz1, podH, H1, fac, { roof: ROOF.flat() });
+  const end = form.kind % 3 === 0 ? FAC.midrise(undefined, form.kind === 0 ? 0xbaa393 : 0x9ca9af) :
+    form.kind % 3 === 1 ? FAC.officeBand(undefined,0xb3bab7) : fac;
+  block(g, tx0, tx1, tz0, tz1, podH, H1, fac, { flank:end, roof: ROOF.flat() });
   const inset = Math.min(3, (legacy.x1 - legacy.x0) * 0.15);
   const original = { x0: legacy.x0 + inset, x1: legacy.x1 - inset, z0: legacy.z0 + inset, z1: legacy.z1 - inset };
   const crown = setback({ x0: tx0, x1: tx1, z0: tz0, z1: tz1 }, form, 1.25);
-  block(g, crown.x0, crown.x1, crown.z0, crown.z1, H1, H2, L5 ? FAC.glassB(rng) : fac, { parapet: 1, cap: M('grille', 4, 4, 0x616772) });
-  // corner screens climbing the shaft
-  if (L5) {
-    for (let k = 0; k < 3; k++) {
-      const y = podH + 4 + k * 12;
-      if (y + 8 > H1) break;
-      const ad = SCREEN_ADS[(k * 3 + rng.int(0, 7)) % SCREEN_ADS.length];
-      const sw = Math.min(10, (tx1 - tx0) * 0.6);
-      mb.box(tx1 - sw, tx1 + 0.3, y, y + sw * 0.62, tz1, tz1 + 0.4, { f: S('scr:' + ad), side: M('plain', 2, 2, 0x111111), top: M('plain', 2, 2, 0x111111), b: null });
-    }
+  const top = L5 ? FAC.glassB(rng) : fac;
+  block(g, crown.x0, crown.x1, crown.z0, crown.z1, H1, H2, top, { roof:null });
+  marketTop(mb,crown,H1,H2,form.kind);
+  const housing = S('plain',0x191b20);
+  for (let k = 0; k < screens; k++) {
+    const y = podH + 4 + k * 12;
+    mb.box(tx1-screenWidth,tx1,y,y+screenWidth*.62,tz1,tz1+.4,
+      { f:S('scr:'+nextAd()),side:housing,top:housing,b:null,bottom:housing });
   }
-  for (let k = 0; k < (L5 ? 4 : 2); k++) neonBlade(g, tx0 + 0.6 + rng.float() * (tx1 - tx0 - 1.2), podH + 2 + rng.float() * (H1 - podH - 12), tz1, 8 + rng.float() * 6, rng.pick(['neonPink', 'neonCyan', 'neonLime', 'neonRed']));
-  // crown sign
+  tenantSigns(g,shaft,podH + 1.5,H1,L5 ? screenWidth : 0);
+  // Seat the sign on the actual parapet. The equipment below can have a
+  // smaller footprint, especially on the deep corner towers.
+  const cw = Math.min(original.x1 - original.x0,16);
+  const cx = (crown.x0 + crown.x1) / 2, half = Math.min(cw,crown.x1-crown.x0) / 2;
+  mb.box(cx-half,cx+half,H2+1,H2+1+cw/4,crown.z1-.22,crown.z1,
+    { f:S(sign(b)),b:S(sign(b)),side:housing,top:housing });
   fitPlate(mb, original, crown);
-  const cw = Math.min(original.x1 - original.x0, 16);
-  mb.box(-cw / 2, cw / 2, H2 + 1, H2 + 1 + cw / 4, original.z1 - 0.4, original.z1, { f: S(sign(b)), b: S(sign(b)), side: M('plain', 2, 2, 0x111111), top: M('plain', 2, 2, 0x111111) });
   roofJunk(g, original.x0, original.x1, original.z0, original.z1 - 1, H2, 0.3, { masts: 2, billboards: L5 && W >= 16 ? 1 : 0 });
   mb.pop();
-  wallSign(g, (x0 + x1) / 2, podH - 1.4, z1 + 0.3, Math.min(x1 - x0 - 2, 8), sign(rng.pick(['slop', 'waffleHut', 'bitcorn', 'cloudChasers', 'chickFilEh', 'slopEnergy'])), 1.3);
+  wallSign(g, (x0 + x1) / 2, podH - 1.85, z1, Math.min(x1 - x0 - 2, 8), sign(rng.pick(['slop', 'waffleHut', 'bitcorn', 'cloudChasers', 'chickFilEh', 'slopEnergy'])), 1.3);
   for (let k = 0; k < 3; k++) g.em.push({ kind: 'cigarette', pos: [(rng.float() - 0.5) * W * 0.8, 1.6, D / 2 - 0.5] });
   if (b.merch) g.em.push({ kind: 'sparkle', pos: [(crown.x0 + crown.x1) / 2, H2 + 2, crown.z1] });
   g.label = b.name;

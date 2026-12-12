@@ -41,4 +41,4 @@ export const COUNTY_NAMES: Record<string, string> = {
   generic: 'SLOPMERICA',
 };
 
-export const SCREEN_ADS = ['slop', 'lightning', 'neural', 'sloptok', 'bitcorn', 'chick', 'wigette', 'news'] as const;
+export const SCREEN_ADS = ['slop', 'lightning', 'neural', 'sloptok', 'bitcorn', 'chick', 'wigette', 'news', 'noSeats', 'bagFirst'] as const;

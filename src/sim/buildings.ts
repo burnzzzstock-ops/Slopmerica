@@ -600,6 +600,7 @@ export class Buildings {
   }
 
   private writeMatrix(b: Bld, grow: number) {
+    if (b.zone === 'service' && b.kind === 'park') this.trees.setParkPlantings(b, grow >= 1);
     const verticalScale = this.towerScale(b);
     this.q.setFromAxisAngle(this.v.set(0, 1, 0), b.yaw);
     this.s.set(1, verticalScale, 1);
@@ -1024,6 +1025,7 @@ export class Buildings {
 
   demolish(b: Bld, reason = 'bulldozed') {
     if (!this.list.has(b.id)) return;
+    if (b.zone === 'service' && b.kind === 'park') this.trees.setParkPlantings(b, false);
     this.list.delete(b.id);
     if (this.shopWalks.has(b)) this.updateShopWalk(b);
     this.dirtyWalks.delete(b);

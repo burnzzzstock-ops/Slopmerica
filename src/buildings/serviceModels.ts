@@ -5,6 +5,7 @@ import type { BuildingModel } from '../contracts';
 import { T } from './atlas';
 import { col, Kit, type Col } from './kit';
 import { registerSigns } from './signRegistry';
+import { PARK_PLANTINGS } from '../world/parkPlantings';
 
 registerSigns(
   { id: 'svc:coal', text: 'CLEAN COAL™', colors: ['#1b1b1d', '#f5f5f0'], font: 'Anton' },
@@ -430,18 +431,37 @@ export function serviceModel(id: ServiceModelId, w: number, d: number): Building
       break;
     }
     case 'park': {
-      lot(k, W, D, T.LAWN, GRASS);
-      k.slab(-1, -D / 2 + 0.5, 1, D / 2 - 0.5, 0.07, T.CONCRETE, col(0xd6d0c0));
-      k.slab(-W / 2 + 0.5, -1, W / 2 - 0.5, 1, 0.071, T.CONCRETE, col(0xd6d0c0));
-      k.cyl(0, 0, 2.2, 0, 0.6, 16, T.CONCRETE, CONCRETE, col(0x4a7aa0));
-      k.cyl(0, 0, 0.3, 0.6, 2.2, 8, T.CONCRETE, CONCRETE);
-      k.emit('sparkle', 0, 2.4, 0);
-      for (const [x, z, h] of [[-4.5, -4.5, 8], [4.8, -4.2, 7], [-4.2, 4.6, 7.5], [4.4, 4.8, 8.5]]) tree(k, x, z, h, col(0x3f6b2a));
-      for (const [x, z, yaw] of [[-2.2, 3.5, 0], [2.2, -3.5, Math.PI]]) k.at(x, z, yaw, () => {
-        k.box(0, 0, 1.8, 0.5, 0.45, 0.55, T.WOOD, col(0x7a5a3a), T.WOOD);
-        k.box(0, -0.25, 1.8, 0.08, 0.55, 1.0, T.WOOD, col(0x7a5a3a), T.SOLID);
+      // The actual lot already carries Paint.Lawn. Let its biome and neighbouring grass
+      // show throughout, with built paving and mulch only where the park needs them.
+      const gravel = col(0xd0c2a0), coping = col(0xb3a791), iron = col(0x505953), timber = col(0xb99670);
+      k.slab(-.86, -D/2 + .66, .86, D/2 - .12, .060, T.DIRT, gravel);
+      for (const x of [-.93, .86]) k.slab(x, -D/2 + .66, x + .07, D/2 - .12, .068, T.STONE, coping);
+      for (const [x, z, yaw] of [[-2.2, 3.5, Math.PI/2], [2.2, -3.5, -Math.PI/2]]) k.at(x, z, yaw, () => {
+        k.slab(-1.32, -.59, 1.32, 1.48, .065, T.DIRT, gravel);
+        for (const dx of [-.73, .73]) {
+          k.box(dx, 0, .09, .47, .06, .43, T.METAL, iron);
+          k.box(dx, -.19, .07, .075, .39, .94, T.METAL, iron);
+          k.box(dx, 0, .055, .42, .66, .702, T.METAL, iron);
+        }
+        for (const dz of [-.16, 0, .16]) k.box(0, dz, 1.92, .135, .43, .49, T.WOOD, timber);
+        for (const y of [.63,.78]) k.box(0, -.19, 1.92, .055, y, y+.119, T.WOOD, timber);
       });
-      k.sign(W / 2 - 2, 1.6, D / 2 - 0.6, 3, 0.7, 'svc:park', 0);
+      for (const [x, z] of PARK_PLANTINGS) {
+        k.cyl(x, z, .85, .038, .064, 14, T.DIRT, col(0x887b60), col(0x877354), .83);
+      }
+      // An inset pool and a separate upper bowl give the little cast fountain a rim.
+      k.cyl(0, 0, 2.06, .05, .15, 24, T.STONE, coping, coping);
+      k.cyl(0, 0, 1.54, .14, .52, 24, T.STONE, coping, coping, 1.62);
+      k.cyl(0, 0, 1.48, .52, .535, 24, T.WATER, col(0x8baea0), col(0x729891));
+      k.cyl(0, 0, .42, .536, .74, 14, T.STONE, coping, coping, .24);
+      k.cyl(0, 0, .22, .74, 1.16, 14, T.STONE, coping, coping, .17);
+      k.cyl(0, 0, .20, 1.15, 1.40, 18, T.STONE, coping, coping, .66);
+      k.cyl(0, 0, .59, 1.40, 1.412, 18, T.WATER, col(0x91aa9c), col(0x92b2a3));
+      k.emit('sparkle', 0, 1.54, 0);
+      const signX = W / 2 - 2.5, signZ = D / 2 - 1.10;
+      for (const dx of [-.88,.88]) k.box(signX+dx, signZ, .12, .14, .05, 1.34, T.WOOD, timber);
+      k.box(signX, signZ, 2.20, .13, .84, 1.44, T.WOOD, timber);
+      k.sign(signX, 1.15, signZ+.076, 2.08, .48, 'svc:park', 0, false);
       height = 9;
       label = 'Pocket Park (No Skateboarding)';
       break;

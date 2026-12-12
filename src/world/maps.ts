@@ -5,6 +5,7 @@ import { HALF, HM_N, HM_STEP, MAC_N, MAC_STEP, WORLD } from '../config';
 import { Noise2D } from '../core/noise';
 import { Rng } from '../core/rng';
 import { clamp, lerp, smoothstep, V2 } from '../core/math';
+import { coastalOutcrops } from './coastalOutcrops';
 
 export type MapId = 'appalachia' | 'norcal' | 'florida';
 export type TreeKind = 'decid' | 'pine' | 'redwood' | 'oak' | 'palm' | 'cypress' | 'mangrove' | 'shrub';
@@ -39,6 +40,9 @@ export interface MapDef {
 
 export interface MapData {
   def: MapDef;
+  coastRevision?: 1 | 2;
+  /** Shore X at each heightmap row, for the exposed rock and tide line of the revised Golden Coast. */
+  stackShoreX?: Float32Array;
   heights: Float32Array; // HM_N * HM_N
   cover: Float32Array; // HM_N * HM_N, biome-specific 0..1 (moisture / forest)
   rivers: V2[][];
@@ -47,6 +51,11 @@ export interface MapData {
   /** 0..1 beach/dune sand, so sand hugs the real coast instead of all low land. */
   sand?: (x: number, z: number) => number;
   treeRule: (x: number, z: number, h: number, slope: number, cover: number, r: number) => { kind: TreeKind; p: number } | null;
+}
+
+/** The marine shelves have neither soil for mature trees nor a freshwater riparian band. */
+export function isOffshoreRock(shore: Float32Array | undefined, x: number, z: number) {
+  return !!shore && x < shore[clamp(Math.round((z + HALF) / HM_STEP), 0, HM_N - 1)] - 16;
 }
 
 export const MAPS: MapDef[] = [
@@ -256,12 +265,14 @@ function genAppalachia(def: MapDef): MapData {
 }
 
 // ---------------------------------------------------------------- Golden Coast
-function genNorcal(def: MapDef): MapData {
+function genNorcal(def: MapDef, coastRevision: 1 | 2): MapData {
   const rng = new Rng(def.seed);
   const n = new Noise2D(def.seed);
   const n2 = new Noise2D(def.seed + 3);
   const n3 = new Noise2D(def.seed + 9);
   const coastX = (z: number) => -HALF * 0.52 + n.fbm(z / 2600, 2.2, 4) * 420 + Math.max(0, -z - 900) * 0.18;
+  const outcrops = coastRevision === 2 ? coastalOutcrops(def.seed, coastX) : undefined;
+  const stackShoreX = outcrops ? Float32Array.from({ length: HM_N }, (_, j) => coastX(wx(j))) : undefined;
   const valleyX = (z: number) => 350 + n3.fbm(z / 2200, 5.1, 3) * 380;
   const base = (x: number, z: number): [number, number] => {
     const d = x - coastX(z);
@@ -269,9 +280,13 @@ function genNorcal(def: MapDef): MapData {
     let h: number;
     if (d < 0) {
       h = -0.8 + d * 0.028 - Math.max(0, -d - 700) * 0.05;
-      // sea stacks
-      const st = n3.noise(x / 60, z / 60);
-      if (d > -260 && d < -30 && st > 0.72) h = lerp(h, 16 + (st - 0.72) * 90, smoothstep(0.72, 0.8, st));
+      if (outcrops) {
+        if (d > -360 && d < -20) h = outcrops(x, z, h);
+      } else {
+        // Original cities retain the exact terrain that their trees and lots were planted on.
+        const st = n3.noise(x / 60, z / 60);
+        if (d > -260 && d < -30 && st > 0.72) h = lerp(h, 16 + (st - 0.72) * 90, smoothstep(0.72, 0.8, st));
+      }
     } else {
       const beachW = lerp(110, 16, cliffy);
       const beach = d < beachW ? 0.3 + (d / beachW) * 3.4 : 3.7;
@@ -322,11 +337,11 @@ function genNorcal(def: MapDef): MapData {
       cover[k] = clamp(cover[k] + smoothstep(160, 0, Math.min(dr, dc)) * 0.45, 0, 1);
     }
   return {
-    def, heights, cover, rivers: [river, ...creeks],
+    def, heights, cover, rivers: [river, ...creeks], coastRevision, stackShoreX,
     far: (x, z) => base(x, z)[0],
     sand: (x, z) => { const d = x - coastX(z); return d < -60 ? 1 : smoothstep(lerp(120, 26, smoothstep(0.05, 0.4, n2.noise(z / 1500, 5.5))), 10, d); },
     treeRule: (x, z, h, slope, c, r) => {
-      if (h < 3.5) return null;
+      if (h < 3.5 || isOffshoreRock(stackShoreX, x, z)) return null;
       if (x > 1500 && h > 120) return { kind: r < 0.85 ? 'redwood' : 'pine', p: 0.85 };
       if (c > 0.72) return { kind: r < 0.3 ? 'pine' : 'oak', p: 0.6 };
       if (c > 0.46) return { kind: 'oak', p: 0.14 }; // oak savanna
@@ -409,10 +424,10 @@ function genFlorida(def: MapDef): MapData {
   };
 }
 
-export function generateMap(id: MapId): MapData {
+export function generateMap(id: MapId, coastRevision: 1 | 2 = 2): MapData {
   const def = MAPS.find((m) => m.id === id)!;
   if (id === 'appalachia') return genAppalachia(def);
-  if (id === 'norcal') return genNorcal(def);
+  if (id === 'norcal') return genNorcal(def, coastRevision);
   return genFlorida(def);
 }
 

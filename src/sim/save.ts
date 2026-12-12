@@ -15,7 +15,7 @@ import { packString, unpackString } from '../core/lz';
 /** (the key's name is from the first save format; it holds whatever version the game writes) */
 const KEY = 'slopmerica.save.v1';
 /** the version this build writes */
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 /**
  * A save longer than this many characters is stored packed; a town of a few thousand people stays readable JSON. (Tests that
  * want the packed path for a small town set localStorage['slopmerica.packFrom'] to a smaller number.)
@@ -28,15 +28,18 @@ const packFrom = () => { try { const v = localStorage.getItem('slopmerica.packFr
  *   1 -> 2  Version 2 adds the county's seed and the exact state of everything that moves (`state`). A version 1 save has
  *           neither: its town loads as it always did (roads, zoning, buildings, money, services' rounded numbers), a seed is
  *           drawn for it, and what moves (cars, people, buses, loads on the road, the weather) starts afresh.
+ *   2 -> 3  Record the Golden Coast generator used by the city so old edits, lots and tree IDs keep their original ground.
  */
 const MIGRATIONS: Record<number, (d: Record<string, unknown>) => Record<string, unknown>> = {
   1: (d) => ({ ...d, v: 2 }),
+  2: (d) => ({ ...d, v: 3, ...(d.map === 'norcal' ? { coastRevision: 1 } : {}) }),
 };
 
 export interface SaveData {
   v: number;
   savedAt: number;
   map: MapId;
+  coastRevision?: 1 | 2;
   mode: Mode;
   city: string;
   /** the county's seed: every stream of dice in the simulation is drawn from it (older saves have none and get one on load) */
@@ -66,6 +69,7 @@ export interface SaveData {
 export function snapshot(g: Game): SaveData {
   return {
     v: SAVE_VERSION, savedAt: Date.now(), map: g.map.def.id, mode: g.sim.mode, city: g.cityName, seed: g.seed, day: g.sim.day, hour: g.hour,
+    ...(g.map.coastRevision ? { coastRevision: g.map.coastRevision } : {}),
     money: g.sim.money === Infinity ? null : g.sim.money, tax: g.sim.taxRate, loans: g.sim.loans, pop: g.sim.population,
     nature: g.sim.naturePct, sprawl: g.sim.sprawlPct, roads: g.net.serialize(), zones: g.zones.serialize(), buildings: g.buildings.serialize(),
     communes: g.communes.list.map((c) => [c.id, c.state, c.stubborn, c.suitDays, c.suitOdds]),
@@ -97,6 +101,7 @@ export function saveProblem(d: unknown): string | null {
   if (s.v > SAVE_VERSION) return 'made by a newer version of the game';
   const arr = Array.isArray, num = (n: unknown) => typeof n === 'number' && Number.isFinite(n);
   if (typeof s.map !== 'string') return 'no county';
+  if (s.map === 'norcal' && s.v >= 3 && s.coastRevision !== 1 && s.coastRevision !== 2) return 'unknown Golden Coast terrain';
   const r = s.roads;
   if (!r || !arr(r.nodes) || !arr(r.segs) || !arr(r.next) || r.next.length < 3) return 'no roads section';
   if (!r.nodes.every((n) => arr(n) && n.length >= 4) || !r.segs.every((g) => arr(g) && arr(g[4]) && g[4].length >= 4 && g[4].every(arr))) return 'damaged roads';

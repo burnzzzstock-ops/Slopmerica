@@ -275,7 +275,7 @@ export class Game {
     this.qualityBenchmarkDone = !!opts.quality || !!storedQuality();
     let tLap = performance.now();
     const lap = (n: string) => { const t = performance.now(); console.info(`[boot] ${n} ${(t - tLap).toFixed(0)}ms`); tLap = t; };
-    this.map = generateMap(opts.map);
+    this.map = generateMap(opts.map, opts.restore ? opts.restore.coastRevision ?? 1 : 2);
     this.pristine = new Float32Array(this.map.heights);
     lap('map');
     this.cityName = opts.cityName || defaultCityName(opts.map);

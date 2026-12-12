@@ -1,4 +1,5 @@
 [
+  {"name":"coastterrain","command":"node scripts/coastterrain.mjs","tier":"gate","timeout":120,"needsBrowser":false,"needsKey":false,"env":{},"what":"legacy Golden Coast heights and saved revisions survive reload while the new offshore rock shelves stay outside the mainland"},
   {"name":"glcheck","command":"node scripts/glcheck.mjs","tier":"smoke","timeout":1800,"needsBrowser":true,"needsKey":false,"env":{},"what":"no draw call raises a GL error (BASE_URL=; GL_JS= runs a snippet in the page first); exits 1 on any, or on a page error","pixels":true},
   {"name":"fovtest-phone","command":"node scripts/fovtest.mjs phone","tier":"full","timeout":1800,"needsBrowser":true,"needsKey":false,"env":{},"what":"the field of view slider at 35, 50, 75 and 110: the label says what the number is, Settings fits at 390 px, tapping a building selects it, edge scrolling (desk), draw calls per angle; pictures in shots/r8/fov"},
   {"name":"fovtest-desk","command":"node scripts/fovtest.mjs desk","tier":"full","timeout":1800,"needsBrowser":true,"needsKey":false,"env":{},"what":"the same on the desktop (1280x720): the mouse at the screen edge still scrolls the map at every angle"},

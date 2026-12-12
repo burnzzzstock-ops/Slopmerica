@@ -786,6 +786,13 @@ if (uInfoOn > 0.0) {
       const rk = smoothstep(0.55, 1.1, slope) * 0.9;
       col.lerp(P.rock, rk);
       rock += rk * 2.5;
+      if (this.map.stackShoreX && x < this.map.stackShoreX[j] - 16) {
+        // Intertidal rock stays dark and wet. Bedding planes vary with world elevation and dip.
+        const wet = 1 - smoothstep(.8, 4.8, h);
+        const bed = .5 + .5 * Math.cos(h * 1.34 + x * .04 + j * HM_STEP * .09);
+        col.copy(P.rock).multiplyScalar((.84 + .16 * bed) * (1 - .42 * wet));
+        grass = 0; dirt = 0; sand = 0; rock = 1;
+      }
       const p = this.paint[id];
       if (p === Paint.Dirt) {
         tmpA.setHex(0x86705a);

@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { HALF, Quality, WATER, WORLD } from '../config';
 import { hash2, Rng } from '../core/rng';
-import type { MapData, TreeKind } from './maps';
+import { isOffshoreRock, type MapData, type TreeKind } from './maps';
 import type { Terrain } from './terrain';
 import { coverageMipmaps, createFoliageAtlas, finishNearFoliage, makeBranchTreeModel, makeMidBranchTreeModel, makeTreeModel, padTransparent } from './foliage';
 import { bindAtmos, CLOUD_GLSL, cloudShadowChunk } from './atmos';
@@ -14,6 +14,7 @@ import { newSeasonLook, sampleSeason } from './seasons';
 import type { MapId } from './maps';
 import { groveAlbedo, DISTANT_FOREST_LIGHT } from './forestFloor';
 import { treeShadowImpostor, bindTreeShadowRange } from './treeShadow';
+import { plantedTrees, type ParkSite } from './parkPlantings';
 import { Shore } from './shore';
 import { withVisualRandom } from '../render/visualRandom';
 
@@ -126,6 +127,8 @@ export class Trees {
   private cellStart!: Int32Array;
   private cellItems!: Int32Array;
   private near: THREE.InstancedMesh[] = [];
+  private parkTrees = new Map<ParkSite, ReturnType<typeof plantedTrees>>();
+  private parkColorTree = -1;
   private branchBatch = new Int8Array(KINDS.length * VARIANTS).fill(-1);
   private branchModels: { mesh: THREE.InstancedMesh; street: THREE.BufferGeometry; overview: THREE.BufferGeometry }[] = [];
   private lastBranchEye = new THREE.Vector3();
@@ -154,6 +157,10 @@ export class Trees {
     const atlas = createFoliageAtlas(renderer);
     const counts = new Array(KINDS.length).fill(0);
     for (let i = 0; i < this.n; i++) counts[this.K[i]]++;
+    // Oaks on the west coast, deciduous broadleaves elsewhere. Borrow a native
+    // colour source for seasonal recolouring; planted trees are never original woodland.
+    const parkKind = counts[KINDS.indexOf('oak')] > 0 ? KINDS.indexOf('oak') : KINDS.indexOf('decid');
+    this.parkColorTree = this.K.subarray(0, this.n).indexOf(parkKind);
     const share = counts.map((c) => c / Math.max(1, this.n));
 
     // soft, non-shimmering foliage edges when the canvas is multisampled
@@ -457,7 +464,7 @@ vTop = smoothstep(0.35, 1.0, uv.y);`);
     const ocell = (x: number, z: number) => Math.min(on - 1, Math.max(0, Math.floor((z + HALF) / OCC))) * on + Math.min(on - 1, Math.max(0, Math.floor((x + HALF) / OCC)));
     for (let i = 0; i < nMap; i++) occ[ocell(X[i], Z[i])] = 1;
     const add = (x: number, z: number, kind: TreeKind, s: number, w: number): boolean => {
-      if (n >= cap || n - nMap >= budget || !this.terrain.inBounds(x, z, 2)) return false;
+      if (n >= cap || n - nMap >= budget || !this.terrain.inBounds(x, z, 2) || isOffshoreRock(map.stackShoreX, x, z)) return false;
       const c = ocell(x, z);
       if (occ[c]) return false;
       const h = this.terrain.h(x, z);
@@ -498,7 +505,7 @@ vTop = smoothstep(0.35, 1.0, uv.y);`);
       const dm = (d / 3) * WD;
       if (dm < 3) return 0;
       const h = this.terrain.h(x, z);
-      if (h < WATER + 0.12 || this.terrain.slope(x, z) > 0.45) return 0;
+      if (h < WATER + 0.12 || this.terrain.slope(x, z) > 0.45 || isOffshoreRock(map.stackShoreX, x, z)) return 0;
       return Math.exp(-(((dm - 12) / 9) ** 2)) * (0.3 + 1.1 * vnoise(x, z, 70, 31)) * 0.42;
     };
     let expected = 0; // (how many the pass would add at full strength, from the cell centres)
@@ -887,7 +894,17 @@ vTop = smoothstep(0.35, 1.0, uv.y);`);
     }
     if (eye) this.lastBranchEye.copy(eye);
     this.lastBranchAim.set(aimX, aimZ);
-    const branchTrees = lowEye && eye ? this.selectBranchTrees(eye, branchDetail.radius, branchDetail.limit) : undefined;
+    const parkKind = this.parkColorTree >= 0 ? this.K[this.parkColorTree] : -1;
+    const plants = [];
+    for (const plantings of this.parkTrees.values()) for (const plant of plantings) {
+      const from = eye ?? focus;
+      const distance = Math.hypot(plant.x - from.x, plant.z - from.z);
+      plants.push({ plant, distance });
+    }
+    // The four closest specimens share the existing street branch budget with the forest.
+    if (plants.length) plants.sort((a, b) => a.distance - b.distance);
+    const parkNear = lowEye && parkKind >= 0 ? Math.min(4, plants.filter(p => p.distance < Math.min(branchDetail.radius, 45)).length) : 0;
+    const branchTrees = lowEye && eye ? this.selectBranchTrees(eye, branchDetail.radius, branchDetail.limit - parkNear) : undefined;
     const farR = Math.min(9000, camDist * 3.2 + 1800);
     const nearCounts = new Array(this.near.length).fill(0);
     const farCounts = new Array(this.far.length).fill(0);
@@ -906,6 +923,31 @@ vTop = smoothstep(0.35, 1.0, uv.y);`);
         for (let r = fr - k + 1; r <= fr + k - 1; r++) { yield [fc - k, r]; yield [fc + k, r]; }
       }
     };
+    // Fill planted slots before streaming wild crowns so a saturated Low pool
+    // still displays the park. The same capped draws and two-triangle impostors apply.
+    if (parkKind >= 0 && plants.length) {
+      this.colorOf(this.parkColorTree, col);
+      const plantMatrix = new THREE.Matrix4(), plantScale = new THREE.Vector3();
+      for (let i = 0; i < plants.length; i++) {
+        const { plant, distance } = plants[i];
+        if (Math.hypot(plant.x - focus.x, plant.z - focus.z) > farR) continue;
+        const variant = parkKind * VARIANTS + plant.variant;
+        const near = lowEye && distance < Math.min(this.q.treeNear, 155);
+        const tier = i < parkNear ? this.branchBatch[variant] : variant;
+        const drawNear = near && tier >= 0 && nearCounts[tier] < this.near[tier].instanceMatrix.count;
+        const mesh = drawNear ? this.near[tier] : this.far[parkKind];
+        const counts = drawNear ? nearCounts : farCounts, index = drawNear ? tier : parkKind;
+        const slot = counts[index];
+        if (slot >= mesh.instanceMatrix.count) continue;
+        counts[index]++;
+        this.slots[drawNear ? tier : nearN + parkKind][slot] = this.parkColorTree;
+        const scale = plant.height / (KINDS[parkKind] === 'oak' ? 8 : 11);
+        plantMatrix.makeRotationY(drawNear ? plant.yaw : 0);
+        plantMatrix.scale(plantScale.setScalar(scale)).setPosition(plant.x, plant.y, plant.z);
+        mesh.setMatrixAt(slot, plantMatrix);
+        mesh.setColorAt(slot, col);
+      }
+    }
     for (const [c, r] of ringCells()) {
       if (c < 0 || r < 0 || c >= GRID_N || r >= GRID_N) continue;
       {
@@ -1095,6 +1137,14 @@ vTop = smoothstep(0.35, 1.0, uv.y);`);
 
   get naturePct() {
     return this.total ? this.alive / this.total : 0;
+  }
+
+  /** An opened Pocket Park's planted ornamentals live only in draw pools. */
+  setParkPlantings(site: ParkSite, open: boolean) {
+    if (open === this.parkTrees.has(site)) return;
+    if (open) this.parkTrees.set(site, plantedTrees(site));
+    else this.parkTrees.delete(site);
+    this.dirty = true;
   }
 
   /** Original woodland and surviving trees around a public place, independent of the graphics preset. */

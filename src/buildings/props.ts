@@ -70,10 +70,13 @@ export function lotPad(g: GenCtx, mat: Mat, y = 0.06) {
   mb.flat(x0, x1, z0, z1, y, mat);
   // Where the sidewalk drops away, the edge of a paved forecourt exposes its retaining wall.
   const paved = mat.t.name === 'asphalt' || mat.t.name === 'concretePad';
+  // One wall per existing bay. Below a raised paved pad the adjacent
+  // downhill shop can expose several metres of basement.
+  const depth = paved ? 5.6 : .8;
   const edge = paved
-    ? M('concrete', 8, 2 * (y + 0.8), 0xc8c3b8, { ao: false })
+    ? M('concrete', 8, y + depth, 0xc8c3b8, { ao: false })
     : M('dirt', 8, 8, 0x9a8a70, { ao: false });
-  mb.box(x0, x1, -0.8, y, z0, z1, { f: edge, b: edge, l: edge, r: edge, top: null });
+  mb.box(x0, x1, -depth, y, z0, z1, { f: edge, b: edge, l: edge, r: edge, top: null });
 }
 
 export function patch(g: GenCtx, x0: number, x1: number, z0: number, z1: number, mat: Mat, y = 0.1) {

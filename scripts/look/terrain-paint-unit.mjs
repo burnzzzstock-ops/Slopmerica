@@ -16,6 +16,7 @@ try {
   for (const def of MAPS) {
     const terrain = Object.assign(Object.create(Terrain.prototype), {
       heights, cover, paint, roadMask, roadBed, map:{def},
+      dirty: new Set(), footings: new Map(), footingSites: new Map(),
       pal:Object.fromEntries(Object.entries(def.palette).map(([key,value])=>[key,new THREE.Color(value)])),
     });
     for (let lod = 0; lod < 4; lod++) {
@@ -58,6 +59,22 @@ try {
       assert.equal(heights[id],10);
       assert.deepEqual(graded.index.array,plain.index.array);
       graded.dispose();
+      // Two terraces can share a sample at a chunk corner. Removing one
+      // restores just the other cut and finally exposes the original road.
+      terrain.dirty.clear();
+      terrain.setFooting(1,new Map([[id,8]]));
+      terrain.setFooting(2,new Map([[id,9]]));
+      assert.equal(terrain.dirty.size,4);
+      for (const [site,y] of [[0,8],[1,9],[2,9.5]]) {
+        if (site) terrain.setFooting(site);
+        const mesh = terrain.buildChunk(chunk,lod);
+        assert.equal(mesh.attributes.position.getY(0),y);
+        assert.equal(heights[id],10);
+        assert.equal(roadBed[id],9.5);
+        mesh.dispose();
+      }
+      assert.equal(terrain.footings.size,0);
+      assert.equal(terrain.footingSites.size,0);
       roadBed[id] = NaN;
       const cleared = terrain.buildChunk(chunk,lod);
       assert.deepEqual(cleared.attributes.position.array,plain.attributes.position.array);

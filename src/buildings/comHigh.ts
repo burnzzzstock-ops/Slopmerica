@@ -275,6 +275,7 @@ function neonTower(g: GenCtx, b: Brand) {
   const nextAd = () => adverts.splice(rng.int(0,adverts.length-1),1)[0];
   // podium wrapped in screens
   towerPodium(mb, { x0, x1, z0, z1 }, podH, FAC.storefront(rng), FAC.aptBrick(undefined, 0xa89489));
+  g.shopDoor = { x: 0, z: z1 };
   const nScr = Math.max(1, Math.floor((x1 - x0) / 7));
   const scrW = (x1 - x0) / nScr - 0.4;
   for (let i = 0; i < nScr; i++) {

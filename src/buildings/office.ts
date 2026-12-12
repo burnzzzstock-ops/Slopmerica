@@ -137,6 +137,7 @@ function tower(g: GenCtx, b: Brand, mega: boolean) {
   fac.floorPhase = form.kind;
   const lobby = (form.kind % 2 ? 3 : 2) * FLOOR.shop;
   towerPodium(mb, { x0, x1, z0, z1 }, lobby, FAC.storefront(), FAC.aptBrick(undefined, 0xc6b29a));
+  g.shopDoor = { x: 0, z: z1 };
   if (!hq && form.kind === 4 && W >= 16) civicCornice(mb, x0, x1, lobby + 0.02, z1 - 0.08);
   // Broad lobby, shoulders at different heights, then a recessed crown.
   const stages = mega ? 3 : 2;

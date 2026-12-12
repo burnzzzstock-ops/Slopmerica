@@ -3,7 +3,7 @@ import { closestOnSampled, lerp, locate } from '../core/math';
 import { ROAD_TYPES } from '../roads/roadTypes';
 import { visualTrim } from '../roads/roadJunction';
 import { WALK_TOP } from '../roads/roadSection';
-import type { RoadNetwork } from '../roads/network';
+import type { RoadNetwork, RSeg } from '../roads/network';
 import type { Bld } from '../sim/buildings';
 import { M, MB } from './mesh';
 
@@ -23,15 +23,8 @@ export function shopWalkGeometry(rail: boolean) {
   return mb.build();
 }
 
-/** Localized pedestrian connection between the rendered sidewalk and the entrance. Every panel is
- * outside the lot except the level landing's lip. No parked-car coordinate or terrain height is changed. */
-export function shopFrontage(net: RoadNetwork, b: Pick<Bld, 'x'|'y'|'z'|'yaw'|'hw'|'hd'|'seg'|'model'>): WalkPanel[] {
-  const door = b.model.shopDoor?.x, seg = net.segs.get(b.seg);
-  if (door === undefined || !seg || seg.over) return [];
+export function sidewalkAt(net: RoadNetwork, seg: RSeg, sn: number, cs: number, world: (x: number, z: number) => {x: number; z: number}) {
   const road = ROAD_TYPES[seg.type];
-  if (road.sidewalk < 1.3) return [];
-  const sn = Math.sin(b.yaw), cs = Math.cos(b.yaw);
-  const world = (x: number, z: number) => ({ x: b.x + cs*x + sn*(b.hd+z), z: b.z - sn*x + cs*(b.hd+z) });
   const trimA = visualTrim(net, seg, seg.a), trimB = visualTrim(net, seg, seg.b);
   const front = (x: number) => {
     const face = world(x, 0), hit = closestOnSampled(face, seg.samp);
@@ -44,13 +37,26 @@ export function shopFrontage(net: RoadNetwork, b: Pick<Bld, 'x'|'y'|'z'|'yaw'|'h
     if (gap < -.20 || gap > 3.5) return;
     return { gap, y: lerp(seg.hs[i], seg.hs[i+1], f) + WALK_TOP };
   };
+  return front;
+}
+
+/** Localized pedestrian connection between the rendered sidewalk and the entrance. Every panel is
+ * outside the lot except the level landing's lip. No parked-car coordinate or terrain height is changed. */
+export function shopFrontage(net: RoadNetwork, b: Pick<Bld, 'x'|'y'|'z'|'yaw'|'hw'|'hd'|'seg'|'model'>, pad = b.y + .108): WalkPanel[] {
+  const door = b.model.shopDoor?.x, seg = net.segs.get(b.seg);
+  if (door === undefined || !seg || seg.over) return [];
+  const road = ROAD_TYPES[seg.type];
+  if (road.sidewalk < 1.3) return [];
+  const sn = Math.sin(b.yaw), cs = Math.cos(b.yaw);
+  const world = (x: number, z: number) => ({ x: b.x + cs*x + sn*(b.hd+z), z: b.z - sn*x + cs*(b.hd+z) });
+  const front = sidewalkAt(net,seg,sn,cs,world);
   // A unit panel can represent both a sloping flight and a level landing. The section can also
   // tilt across its width to follow the longitudinal grade of the sidewalk at a direct crossing.
   const panel = (x0: number, x1: number, z0: number, z1: number, y0: number, y1: number, crossRise = 0, rail = false): WalkPanel => {
     const o = world(x0, z0), dx = x1-x0, dz = z1-z0;
     return { rail, matrix: new Matrix4().set(cs*dx, 0, sn*dz, o.x, y1-y0, 1, crossRise, y0, -sn*dx, 0, cs*dz, o.z, 0, 0, 0, 1) };
   };
-  const pad = b.y + .108, width = 1.38, half = width/2, center = front(door);
+  const width = 1.38, half = width/2, center = front(door);
   if (!center) return [];
   const left = front(door-half), right = front(door+half);
   if (!left || !right) return [];

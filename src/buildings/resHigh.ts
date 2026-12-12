@@ -128,6 +128,7 @@ function tower(g: GenCtx) {
   const H = P + floors * fh;
   const x0 = -W / 2 + 0.8, x1 = W / 2 - 0.8, zf = D / 2 - 1.5, zb = -D / 2 + 0.8;
   towerPodium(mb, { x0, x1, z0: zb, z1: zf }, P, FAC.storefront(rng), FAC.aptBrick(undefined, 0xb8a28b));
+  g.shopDoor = { x: 0, z: zf };
   // point tower centered on the podium
   const tw = Math.min(W - 3, 22), td = Math.min(D - 3, 18);
   const tx0 = -tw / 2, tx1 = tw / 2, tz1 = zf - (D - td) / 2 + 0.6, tz0 = tz1 - td;

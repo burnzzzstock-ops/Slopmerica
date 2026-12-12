@@ -501,6 +501,34 @@ if (uInfoOn > 0.0) {
   }
 
   // ---------------------------------------------------------------- editing
+  // The heightfield has four metres between samples. A road and an elevated
+  // shop can share a triangle, leaving a bank across the sidewalk. Keep the
+  // excavation under the steps in the displayed mesh only. Adjacent sites
+  // can share a vertex, so removing one must preserve the other's cut.
+  private readonly footings = new Map<number, Map<number, number>>();
+  private readonly footingSites = new Map<number, number[]>();
+
+  setFooting(site: number, cuts?: ReadonlyMap<number, number>) {
+    const previous = this.footingSites.get(site);
+    if (previous) {
+      for (const id of previous) {
+        const levels = this.footings.get(id)!;
+        if (levels.get(site) !== cuts?.get(id)) this.markDirty(id % HM_N, Math.floor(id / HM_N));
+        levels.delete(site);
+        if (!levels.size) this.footings.delete(id);
+      }
+      this.footingSites.delete(site);
+    }
+    if (!cuts?.size) return;
+    for (const [id, y] of cuts) {
+      let levels = this.footings.get(id);
+      if (!levels) this.footings.set(id, levels = new Map());
+      levels.set(site, y);
+      if (!previous?.includes(id)) this.markDirty(id % HM_N, Math.floor(id / HM_N));
+    }
+    this.footingSites.set(site, [...cuts.keys()]);
+  }
+
   private markDirty(i: number, j: number) {
     const cx = clamp(Math.floor(i / CQ), 0, CN - 1);
     const cz = clamp(Math.floor(j / CQ), 0, CN - 1);
@@ -900,6 +928,10 @@ if (uInfoOn > 0.0) {
         const id = j * HM_N + i;
         let h = H[id];
         if (this.roadBed[id] < h) h = this.roadBed[id];
+        if (this.footings.size) {
+          const levels = this.footings.get(id);
+          if (levels) for (const level of levels.values()) h = Math.min(h, level);
+        }
         if (s > 1 && h > WATER - 0.3) {
           // coarse levels skip samples; keep narrow rivers and creeks from vanishing
           // by pulling a vertex down to the waterline if its block holds water

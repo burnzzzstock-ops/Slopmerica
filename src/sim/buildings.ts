@@ -23,6 +23,7 @@ import { constructionFrame } from '../render/constructionFrame';
 import { formingFloor, liftingDeck, workingFloor } from '../buildings/worksite';
 import { scaledTowerModel, towerInstanceScale } from '../render/towerScale';
 import { shopFrontage, shopWalkGeometry } from '../buildings/shopFrontage';
+import { clearShopFloor, terrace, terraceGeometry } from '../buildings/terrace';
 
 /** a building as saved (see Buildings.serialize) */
 export type BldRow = [string, string, number, number, number, number, number, number, number, string, number, number, number, number, number?, number?, number?, number?, number?, number?, number[]?, number?, string?];
@@ -335,7 +336,7 @@ export class Buildings {
   private geoIds = new Map<string, { id: number; model: BuildingModel }>();
   private shopWalks = new Map<Bld, number[]>();
   private dirtyWalks = new Set<Bld>();
-  private walkShapes = new Map<boolean, number>();
+  private walkShapes = new Map<boolean | string, number>();
   private craneShapes = new Map<string, { id: number; bounds: THREE.Box3 }>();
   private formingShape?: number;
   private cranes = new Map<Bld, { handle: number; floor: number; offsetBounds: THREE.Box3; bounds: THREE.Box3; lastCut: number; seat: ReturnType<typeof workingFloor> }>();
@@ -541,19 +542,38 @@ export class Buildings {
   private updateShopWalk(b: Bld) {
     for (const handle of this.shopWalks.get(b) ?? []) this.main.deleteInstance(handle);
     this.shopWalks.delete(b);
-    if (!b.model.shopDoor || !this.list.has(b.id)) return;
+    if (!b.model.shopDoor || !this.list.has(b.id)) {
+      this.terrain.setFooting(b.id);
+      return;
+    }
     const handles: number[] = [];
     this.shopWalks.set(b, handles);
-    for (const panel of shopFrontage(this.net, b)) {
-      let shape = this.walkShapes.get(panel.rail);
+    // A short shop has its own raised apron. Towers open directly onto
+    // the scaled podium, so both ramps and steps meet the same floor.
+    const floor = b.zone === 'comLow' ? undefined : b.y + .06 * this.towerScale(b);
+    const raised = floor === undefined ? undefined : terrace(this.net, b, floor);
+    this.terrain.setFooting(b.id, clearShopFloor(this.net, b, raised?.cuts));
+    for (const panel of raised?.panels ?? shopFrontage(this.net, b, floor)) {
+      const key = 'rail' in panel ? panel.rail : panel.part === 'paving' ? false : panel.part+panel.size;
+      let shape = this.walkShapes.get(key);
       if (shape === undefined) {
-        const geometry = withBuildingLodRandom(() => shopWalkGeometry(panel.rail));
-        shape = this.main.addGeometry(geometry, false);
-        geometry.dispose();
-        this.walkShapes.set(panel.rail, shape);
+        shape = withBuildingLodRandom(() => {
+          if ('part' in panel && panel.part !== 'paving') {
+            const geometry = terraceGeometry(panel.part,panel.size,false);
+            const id = this.main.addGeometry(geometry,true,terraceGeometry(panel.part,panel.size,true));
+            geometry.dispose();
+            return id;
+          }
+          const geometry = shopWalkGeometry(key === true);
+          const id = this.main.addGeometry(geometry, false);
+          geometry.dispose();
+          return id;
+        });
+        this.walkShapes.set(key, shape);
       }
       const handle = this.main.addInstance(shape);
       this.main.mesh.setMatrixAt(handle, panel.matrix);
+      this.main.setVerticalScale(handle, panel.matrix.elements[5]);
       handles.push(handle);
     }
   }

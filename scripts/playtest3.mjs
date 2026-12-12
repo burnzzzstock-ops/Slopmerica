@@ -68,13 +68,22 @@ const r = await page.evaluate(() => {
   // widening the county road: the town pays only the difference
   const before = net.upkeep();
   const seg = county[county.length - 1];
+  const inspectUpkeep = () => {
+    g.select({ kind: 'road', s: seg });
+    const label = [...document.querySelectorAll('.inspector .in-stats span')].find(el => el.textContent === 'Upkeep now');
+    return label?.nextElementSibling?.textContent;
+  };
+  const statePaid = inspectUpkeep();
   net.upgrade(seg.id, 'stroad6');
   const widened = net.upkeep() - before;
-  return { start: start.net, startLines: start.lines.map((l) => `${l.label} ${l.amount}`), countyLen, tip, trees: best.n, aliveBefore, aliveAfterBuild, aliveAfterUndo, undoToast: toasts[toasts.length - 1] ?? '', lonely, widened: Math.round(widened), segLen: Math.round(seg.length) };
+  const widenedLabel = inspectUpkeep();
+  g.select(null);
+  return { start: start.net, startLines: start.lines.map((l) => `${l.label} ${l.amount}`), countyLen, tip, trees: best.n, aliveBefore, aliveAfterBuild, aliveAfterUndo, undoToast: toasts[toasts.length - 1] ?? '', lonely, widened: Math.round(widened), segLen: Math.round(seg.length), statePaid, widenedLabel };
 });
 console.log(JSON.stringify(r));
 check(`a new county costs nothing a week before you build (${r.start}/wk; ${r.countyLen} m of Old County Road is the state's)`, r.start === 0, r.startLines);
 check(`widening the county road bills only the extra lanes (+$${r.widened}/wk for ${r.segLen} m)`, r.widened > 0 && r.widened < r.segLen * 1.0, r);
+check('the road inspector quotes the same weekly bill as the budget before and after widening', r.statePaid === '$0/wk' && r.widenedLabel === `$${r.widened.toLocaleString()}/wk`, r);
 check(`the road preview says upkeep, aged upkeep, trees and what it joins ("${r.tip}")`, /\+\$\d+\/wk upkeep \(→ \$\d+\/wk as it ages\)/.test(r.tip) && /clears ~\d+ trees?/.test(r.tip) && /joins Old County Road/.test(r.tip), r.tip);
 check(`building it clears trees (${r.aliveBefore} → ${r.aliveAfterBuild})`, r.aliveAfterBuild < r.aliveBefore, r);
 check(`undo puts them back (${r.aliveAfterUndo}; "${r.undoToast}")`, r.aliveAfterUndo === r.aliveBefore && /trees replanted/.test(r.undoToast), r);

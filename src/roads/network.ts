@@ -793,21 +793,18 @@ export class RoadNetwork {
     return L;
   }
 
-  /** Weekly upkeep. Age makes it worse: the Growth Ponzi's bill coming due. */
-  /**
-   * The town's weekly road bill, `ahead` days from now (roads cost more as
-   * they age: a third for the first year, full price by year four, up to
-   * 2.5x after that). The Old County Road is the state's: the town pays only
-   * for widening it.
-   */
+  /** The town pays reduced upkeep in year one, and only the widening cost on Old County Road. */
+  segmentUpkeep(s: RSeg, ahead = 0): number {
+    const ageYears = (this.day + ahead - s.builtDay) / 365;
+    const ageMul = ageYears < 1 ? 0.35 : ageYears < 4 ? 0.35 + (ageYears - 1) * 0.22 : 1 + Math.min(1.5, (ageYears - 4) * 0.12);
+    const perM = this.type(s.type).upkeepPerM - (isCountyRoad(s) ? ROAD_TYPES.stroad4.upkeepPerM : 0);
+    return perM > 0 ? s.length * perM * ageMul : 0;
+  }
+
+  /** The town's weekly road bill at today's rates, or `ahead` days from now. */
   upkeep(ahead = 0): number {
     let c = 0;
-    for (const s of this.segs.values()) {
-      const ageYears = (this.day + ahead - s.builtDay) / 365;
-      const ageMul = ageYears < 1 ? 0.35 : ageYears < 4 ? 0.35 + (ageYears - 1) * 0.22 : 1 + Math.min(1.5, (ageYears - 4) * 0.12);
-      const perM = this.type(s.type).upkeepPerM - (isCountyRoad(s) ? ROAD_TYPES.stroad4.upkeepPerM : 0);
-      if (perM > 0) c += s.length * perM * ageMul;
-    }
+    for (const s of this.segs.values()) c += this.segmentUpkeep(s, ahead);
     return c;
   }
 }

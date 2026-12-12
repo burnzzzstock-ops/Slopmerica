@@ -1841,7 +1841,7 @@ export class Hud implements UiSink {
           <div><span>Length</span><b>${Math.round(s.length)} m</b></div>
           <div><span>Traffic</span><b>${Math.round(Math.min(1.5, s.vc) * 100)}% of capacity</b></div>
           <div><span>Age</span><b>${Math.floor((g.sim.day - s.builtDay) / 365)} yrs</b></div>
-          <div><span>Upkeep</span><b>${money(s.length * t.upkeepPerM)}/wk+</b></div>
+          <div><span>Upkeep now</span><b>${money(g.net.segmentUpkeep(s))}/wk</b></div>
         </div>
         <div class="in-actions">${t.next ? (() => {
           const q = g.quoteUpgrade([s], t.next);
@@ -2086,7 +2086,7 @@ export class Hud implements UiSink {
         const ri = this.game.renderInfo();
         this.perfEl.textContent = `${p.fps.toFixed(1)} fps · ${p.frameMs.toFixed(1)} ms frame · ${p.renderMs.toFixed(1)} ms work\n${p.calls.toLocaleString()} calls · ${p.triangles.toLocaleString()} tris · ${p.quality.toUpperCase()}${this.game.post.active ? '' : ' · no FX'}\nrender ${ri.buffer} of the screen's ${ri.screen} (${ri.share}%) · ${ri.mode === 'full' ? 'full res locked' : `auto ${Math.round(ri.dynamic * 100)}%`}\n${pf.top(5).map(([k, v]) => `${k} ${v.toFixed(1)}`).join(' · ')}${w ? `\nworst ${w.ms.toFixed(0)} ms: ${w.parts.slice(0, 3).map(([k, v]) => `${k} ${v}`).join(', ')}` : ''}`;
       }
-      if (!this.inspectorHeld && this.game.selection && (this.game.selection.kind === 'car' || this.game.selection.kind === 'building' || this.game.selection.kind === 'lot')) this.renderInspector();
+      if (!this.inspectorHeld && this.game.selection && (this.game.selection.kind === 'car' || this.game.selection.kind === 'building' || this.game.selection.kind === 'lot' || this.game.selection.kind === 'road')) this.renderInspector();
     }
     let tip = this.game.tools.tip;
     const t = this.game.tools;

@@ -39,7 +39,7 @@ vec2 cloudBank(vec2 p,float lod) {
            + vec3(uCloudOffset.x,0.,uCloudOffset.y)*1.7;
   vec2 lobes = textureLod(uCloudRelief,pos,max(0.,lod-1.)).rg;
   float fine = textureLod(uCloudRelief,pos*2.73+vec3(.33*group,.14,0.),max(0.,lod-.25)).g;
-  float weather = .63*air.r+.37*group;
+  float weather = .72*air.r+.28*group;
   float wisp = textureLod(uCloudTex,mat2(.91,.41,-.41,.91)*p*.00105+1.9*uCloudOffset+warp,lod+1.).g;
   float relief = .43*lobes.r+.27*lobes.g+.18*fine+.12*wisp;
   float cover = smoothstep(.98-.91*uCloudCover,1.21-.91*uCloudCover,weather+(relief-.5)*.23+(wisp-.5)*.105);
@@ -54,7 +54,7 @@ void main() {
   float afterglow = smoothstep(-.09,.035,sun.y);
   float lowSun = 1. - smoothstep(.02,.49,sun.y);
   float twilight = lowSun * afterglow;
-  vec3 dusk = mix(vec3(.99,.53,.24), uSunCol, .48);
+  vec3 dusk = mix(vec3(1.,.61,.36), uSunCol, .35);
   vec3 direct = mix(vec3(1.14,1.16,1.18), dusk * 1.4, lowSun);
   vec3 shade = mix(uUpperSky * .28 + vec3(.07,.085,.105), uUpperSky * vec3(.11,.17,.24) + vec3(.014,.020,.030), twilight);
   vec3 moon = uSkyCol * vec3(.24,.31,.44) + vec3(.008,.012,.02);
@@ -64,20 +64,37 @@ void main() {
   vec2 ground = cameraPosition.xz + ray.xz*entry;
   float footprint=max(length(dFdx(ground)),length(dFdy(ground)));
   float lod=max(0.,log2(max(1.,footprint*.033)));
-  // The visible underside follows one continuous optical surface. Discrete
-  // ray steps produce horizontal bands on the long, nearly tangential view.
-  vec2 p = ground;
+  // Warp the visible underside along the ray. Taper relief on tangential
+  // views so the base doesn't shear into parallel stripes at the horizon.
+  float fold = textureLod(uCloudTex, ground * .000085 + uCloudOffset, lod).g - .5;
+  vec2 p = ground + ray.xz * fold * 140. / max(.27, ray.y);
   vec2 bank=cloudBank(p,lod);
   vec2 front=cloudBank(p+sun.xz*145.,lod), ahead=cloudBank(p+sun.xz*570.,lod+.30);
+  // A higher shoulder peeks out from behind the near bank as the lens
+  // descends. Project onto its own shell and integrate through the gaps.
+  vec2 upper = cameraPosition.xz + ray.xz * shellDistance(ray.y,base+510.);
+  vec2 crest = cloudBank(upper + vec2(95., -67.), lod+.42);
+  float shoulder = smoothstep(.23, .94, crest.x) * (.38 + .62 * crest.y);
   float depth=bank.x*(.85+.36*bank.y);
   float trans=exp(-depth*(3.8+1.35*(1.-smoothstep(.04,.4,ray.y))));
-  float sunPath = .65*front.x+.35*ahead.x;
+  float sunPath = .61*front.x+.29*ahead.x+.10*shoulder;
   float directLight=exp(-sunPath*(2.05+2.4*lowSun));
   float rim=clamp((bank.x-front.x)*2.2+(bank.y-front.y)*.7,0.,1.);
   float face=clamp(.48+2.15*(bank.y-front.y)+.47*(bank.x-ahead.x),0.,1.);
   float light=(directLight*(.63+.42*face)+.23*face*(1.-.77*depth)+.48*rim)*afterglow*(1.-.55*uDark);
-  vec3 scattered = shade*(.72+.34*bank.y)*(1.-.45*uDark) + direct*light*(.8+.82*pow(mu,7.));
+  // Dense bases stay cool. The strongly forward-scattering silver lining
+  // follows optical depth and disappears when the sun drops below the bank.
+  float forward = pow(mu, 7.);
+  float edge = trans * (1. - sunPath*.76);
+  float scatter = .36 + .44*forward + (1. - twilight)*.37;
+  vec3 scattered = shade*(.64+.42*bank.y)*(1.-.45*uDark) + direct*light*scatter;
+  scattered += vec3(1., .81, .63) * twilight * edge * (2.*forward + 7.*pow(mu, 64.));
   vec3 sum = (1.-trans)*scattered;
+  float spread = shoulder * .88;
+  vec3 crestColor = shade * (.94 + .42 * crest.y) +
+    direct * afterglow * (.17 + .58*forward) * (1. - .7*shoulder) * (1.-.68*uDark);
+  sum += trans * spread * crestColor;
+  trans *= 1. - spread;
   // A separate higher, sheared layer catches grazing sunlight through breaks.
   vec2 highPos = (cameraPosition.xz + ray.xz * shellDistance(ray.y,base+3550.)) * .000019 + uCloudOffset * .56;
   vec4 hi = texture2D(uCloudTex, highPos);
@@ -89,8 +106,8 @@ void main() {
   if(alpha < .009) discard;
   vec3 color = sum/alpha + uFlash*vec3(.9,.92,1.);
   float distanceToBank = entry;
-  vec3 airColor = uSkyCol + dusk * twilight * pow(mu,6.) * .18;
-  color = mix(color, airColor, .85*(1.-exp(-distanceToBank*distanceToBank*.0000000019)));
+  vec3 airColor = uSkyCol + dusk * twilight * forward * .38;
+  color = mix(color, airColor, .94*(1.-exp(-distanceToBank*distanceToBank*.0000000033)));
   alpha *= altitudeFade * smoothstep(-.012,.033,ray.y) * (1.-.48*smoothstep(14500.,45000.,entry));
   gl_FragColor = vec4(color,alpha);
   #include <tonemapping_fragment>

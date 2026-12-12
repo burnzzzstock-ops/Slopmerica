@@ -165,11 +165,16 @@ export class VacantLots {
     panel(start, 0, h0, h1); panel(0, end, h1, h2);
     if (sign) {
       const side = c.side === 1 ? -1 : 1, u = side * 1.9;
-      const y = ground(u) + 1.04, w = 2.44;
-      const ad = (c.zone === 'comHigh' || c.zone === 'comLow' ? 1 : 0) + (hash2(c.id, 54) < .5 ? 2 : 0);
-      box(u, y, .055, w + .04, w / 2 + .04, .064, 0x787976);
+      const commercial = c.zone === 'comHigh' || c.zone === 'comLow';
+      const notice = hash2(c.id, 117);
+      const square = (commercial || c.zone === 'office') && notice < .42;
+      const ad = (commercial ? 1 : 0) + (hash2(c.id, 54) < .5 ? 2 : 0);
+      const y = ground(u) + 1.04, w = square ? 1.22 : 2.44, h = 1.22;
+      const tx = square ? (notice < .21 ? 512 : 768) : (ad % 2) * 512;
+      const ty = square ? 512 : (ad >> 1) * 256;
+      box(u, y, .055, w + .04, h + .04, .064, 0x787976);
       this.sheet(x + (u - w / 2) * co + .095 * si, z - (u - w / 2) * si + .095 * co,
-        y - w / 4, w * co, -w * si, 0, w / 2, (ad % 2) * 512, (ad >> 1) * 256, 512, 256);
+        y - h / 2, w * co, -w * si, 0, h, tx, ty, square ? 256 : 512, 256);
       this.stats.boards++;
     }
   }

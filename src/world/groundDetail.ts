@@ -15,6 +15,7 @@ import type { MapData, MapId } from './maps';
 import { Paint, type Terrain } from './terrain';
 import { withVisualRandom } from '../render/visualRandom';
 import { VacantLots } from './vacantLots';
+import { BlockHeights, BLOCKS } from '../render/blockHeights';
 
 export interface GroundDetailSources {
   roads: RoadNetwork;
@@ -277,6 +278,7 @@ function makeBladeTexture(map: MapId): THREE.CanvasTexture {
 /** Three biome draws, one optional cut-edge draw, and a fixed shared budget. */
 export class GroundDetail {
   private vacant?: VacantLots;
+  private blocks?: BlockHeights;
   private fineDetail: boolean;
   readonly group = new THREE.Group();
   readonly speciesNames: readonly [string, string, string];
@@ -405,11 +407,20 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.92, 0.96), gdSnow * 0.88);`
     this.fineDetail = on;
   }
 
-  update(time: number, focus: THREE.Vector3, cameraDistance: number, weather: GroundDetailWeather) {
+  update(time: number, focus: THREE.Vector3, cameraDistance: number, weather: GroundDetailWeather, photoEye?: THREE.Vector3) {
     this.uniforms.uTime.value = time;
     this.uniforms.uWind.value.copy(weather.wind);
     this.uniforms.uFocus.value.set(focus.x, focus.z);
     this.uniforms.uSnow.value = weather.snowCover;
+    const { buildings, zones } = this.sources;
+    // A photographer can focus on a hill across town while standing beside
+    // a glass tower. Changing the focus ring must not move its reflection.
+    const center = photoEye ?? focus;
+    const range = photoEye ? photoEye.y - this.terrain.h(photoEye.x, photoEye.z) : cameraDistance;
+    if (this.fineDetail && range < 760 && buildings.list.size) {
+      this.blocks ??= new BlockHeights();
+      this.blocks.update(buildings, center.x, center.z, range, zones.version);
+    } else BLOCKS.uBlockRect.value.w = 0;
     this.group.visible = cameraDistance < this.hideDistance;
     if (!this.group.visible) return;
 
@@ -623,6 +634,7 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.92, 0.96), gdSnow * 0.88);`
   }
 
   dispose() {
+    this.blocks?.dispose();
     if (this.vacant) {
       this.group.remove(this.vacant.group);
       this.vacant.dispose();

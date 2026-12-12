@@ -12,6 +12,7 @@ import { StreetDetails } from './streetDetails';
 import { bendShape, isSimple, junctionShape, legPaint, triangulate, visualTrim } from './roadJunction';
 import type { Junction, RoadBend } from './roadJunction';
 import { bendStripes } from './roadMarkings';
+import { curbColor, curbFunctions, enableInlets, finishStreetMast, inletStations, recordInlets } from './curbFinish';
 import {
   CURB_REVEAL, DRIVE_FLARE, DRIVE_FLAT, GROUND_BELOW, GUTTER, SURF_LIFT, VERGE_RUN, ZEBRA_EDGE, curbLipAt, curbOffset, driveRamp, edgeLift, endCapRadius,
 } from './roadSection';
@@ -30,6 +31,7 @@ class Buf {
   idx: number[] = [];
   // Index offsets of the curb and bank-skirt triangles that are subpixel in coarse shadow maps.
   fineShadowTris?: number[];
+  inlets?: readonly [number, number];
   get count() {
     return this.pos.length / 3;
   }
@@ -652,6 +654,10 @@ function sharedAsphalt(mat: THREE.MeshStandardMaterial, texture: THREE.Texture, 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 aRoadState;\nvarying vec3 vRoadState;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoadState = aRoadState;');
+    const curbDetail = state.fineDetail && !!road?.sidewalk;
+    if (curbDetail) shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 aInletStation;\nvarying vec2 vInletStation;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvInletStation = aInletStation;');
     const surface = junction
       ? 'float carriage = 1.0; float asphaltMask = 1.0; vec3 roadStone = texture2D(map, vLampW.xz / 14.0).rgb; diffuseColor.rgb *= roadStone;'
       : `
@@ -704,12 +710,14 @@ function sharedAsphalt(mat: THREE.MeshStandardMaterial, texture: THREE.Texture, 
         float chipOut = (1. - smoothstep(.16, .33 + .13 * roadAge, chips.b + film * .45)) * paint;
         diffuseColor.rgb = mix(diffuseColor.rgb, roadStone, chipOut * .80);
         diffuseColor.rgb *= max(.32, 1. + stoneLight * mix(.36, 1., asphaltMask) + film * mix(.62, 1., asphaltMask));
+        ${curbDetail ? curbColor : ''}
       #endif
     `);
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>',
       `#include <common>
       uniform sampler2D uRoadAsphalt, uRoadWear, tRoadReflection;
       uniform vec4 uAsphaltSpan;
+      ${curbDetail ? curbFunctions : ''}
       #if ${state.fineDetail ? '1' : '0'}
         #define ROAD_AGGREGATE
         uniform sampler2D uRoadDetail;
@@ -725,7 +733,8 @@ function sharedAsphalt(mat: THREE.MeshStandardMaterial, texture: THREE.Texture, 
         #ifdef ROAD_AGGREGATE
           roughnessFactor = clamp(roughnessFactor - .07 * rubber + film * .18 + fleck * .13, .46, .98);
         #endif
-        roughnessFactor = mix(roughnessFactor, 0.045, carriage * roadPuddle);`)
+        roughnessFactor = mix(roughnessFactor, 0.045, carriage * roadPuddle);
+        ${curbDetail ? 'roughnessFactor = mix(roughnessFactor, .29, curbShine * uRoadWet); roughnessFactor = mix(roughnessFactor, .60 - .26 * uRoadWet, casting);' : ''}`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         vec3 roadPlaneNormal = normal;
         #ifdef ROAD_AGGREGATE
@@ -760,7 +769,8 @@ function sharedAsphalt(mat: THREE.MeshStandardMaterial, texture: THREE.Texture, 
   };
   const key = mat.customProgramCacheKey.bind(mat);
   const variant = junction ? 'junction' : road ? 'road' : 'crosswalk';
-  mat.customProgramCacheKey = () => key() + '|world-asphalt-mirror-' + variant + '-' + state.fineDetail;
+  mat.customProgramCacheKey = () => key() + '|world-asphalt-mirror-' + variant + '-' + state.fineDetail +
+    (road?.sidewalk && state.fineDetail ? '-curb' : '');
 }
 
 /** Zebra bars for crosswalks: u runs across the road in metres (one bar per metre). */
@@ -913,7 +923,9 @@ export class RoadRenderer {
     });
     const casterVertices = poleGeo.getAttribute('position').count - fullPoleVertices;
     poleGeo.setDrawRange(0, fullPoleVertices);
-    this.lampPoles = new THREE.InstancedMesh(poleGeo, new THREE.MeshStandardMaterial({ color: 0x55585c, roughness: 0.6, metalness: 0.4 }), 4000);
+    const mastMaterial = new THREE.MeshStandardMaterial({ color: 0x55585c, roughness: 0.6, metalness: 0.4 });
+    finishStreetMast(mastMaterial, () => this.surfaceState.fineDetail);
+    this.lampPoles = new THREE.InstancedMesh(poleGeo, mastMaterial, 4000);
     this.lampPoles.onBeforeShadow = (renderer, _object, _camera, sun) => {
       const pixels = renderer.getRenderTarget()?.width;
       if (pixels && sun instanceof THREE.OrthographicCamera && (sun.right - sun.left) / (pixels * sun.zoom) >= .45) {
@@ -987,6 +999,8 @@ export class RoadRenderer {
   setFineDetail(enabled: boolean) {
     if (this.surfaceState.fineDetail === enabled) return;
     this.surfaceState.fineDetail = enabled;
+    (this.lampPoles.material as THREE.Material).needsUpdate = true;
+    if (enabled) for (const mesh of this.typeMeshes.values()) enableInlets(mesh.geometry);
     for (const [id, mat] of this.typeMats) if (id !== 'gravel') mat.needsUpdate = true;
     (this.junctionMesh.material as THREE.Material).needsUpdate = true;
     (this.crosswalkMesh.material as THREE.Material).needsUpdate = true;
@@ -1075,6 +1089,7 @@ export class RoadRenderer {
       mesh.geometry.dispose();
       const list = perType.get(id);
       mesh.geometry = list && list.length ? concat(list, true, true) : new THREE.BufferGeometry();
+      if (list?.length && ROAD_TYPES[id].sidewalk) recordInlets(mesh.geometry, list, this.surfaceState.fineDetail);
       if (id !== 'gravel') this.surfaceState.attach(mesh.geometry);
     }
     this.junctionMesh.geometry.dispose();
@@ -1151,6 +1166,7 @@ export class RoadRenderer {
     const s1 = seg.length - visualTrim(this.net, seg, seg.b);
     if (s1 - s0 < 0.5) return { surf, conc, lights };
     const driveways = segDriveways(this.net, seg);
+    if (t.sidewalk > 0) surf.inlets = inletStations(seg, s0, s1, driveways);
     const steps: number[] = [s0];
     for (const c of seg.samp.cum) if (c > s0 + 0.2 && c < s1 - 0.2) steps.push(c);
     // A driveway's curb drops to road level with a flat middle and a flare either side (curbLipAt).

@@ -106,7 +106,10 @@ export function balconies(g: GenCtx, x0: number, x1: number, zFace: number, y0: 
 
 /** Neon strip glowing at night (vertical sign blade). */
 export function neonBlade(g: GenCtx, x: number, y: number, z: number, h: number, tile = 'neonPink') {
-  g.mb.box(x - 0.15, x + 0.15, y, y + h, z, z + 0.9, { side: S(tile), top: S(tile) });
+  const casework = S('grille', 0x7b8385);
+  g.mb.box(x - .15, x + .15, y, y + h, z, z + .9, {
+    side: S('blade:' + tile), f: casework, b: null, top: casework, bottom: casework,
+  });
 }
 
 /** Cap a floor count so the tower stays within `k` x its narrowest footprint side. */

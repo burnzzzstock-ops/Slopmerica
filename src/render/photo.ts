@@ -60,7 +60,7 @@ export class PhotoMode {
     const g = this.g; g.rts.enabled = this.controlsWereEnabled;
     g.civic.update(0, g.camera);
     this.frameTraffic(g.camera, g.rts.target, g.rts.distance);
-    g.weather.photoLook(null, g.hour, g.camera, g.rts.target, g.rts.distance);
+    g.weather.photoLook(null, g.hour, g.camera, g.rts.target, g.rts.distance, true);
   }
 
   /** Metres in the county, with yaw and elevation in radians. */
@@ -139,14 +139,14 @@ export class PhotoMode {
     cam.getWorldDirection(this.target).multiplyScalar(dist).add(cam.position);
     this.frameTraffic(cam, this.target, dist);
     g.env.smog = g.fields.smog();
-    const wet = g.weather.photoLook(this.weather, this.hour, cam, this.target, dist), n = g.env.night;
+    const wet = g.weather.photoLook(this.weather, this.hour, cam, this.target, dist, warmShadows), n = g.env.night;
     applySmogLook(g.post.look, g.env.smog, n);
     g.water.updateFields(g.fields);
     GLOW.value = 1 / nightLift(n, g.env.moonLight);
     setBuildingNight(n); setKitNight(n); g.roads.setNight(n); g.roads.setWet(wet, (g.pendingQuality ?? g.q.name) === 'ultra');
     g.zones.setNight(n); g.traffic.setNight(n); g.peds.setNight(n); g.nightLights.update(0, n);
     g.terrain.updateLOD(cam.position); g.trees.update(g.time, this.target, dist, cam.position);
-    g.groundDetail.update(g.time, this.target, dist, { season: g.weather.season, snowCover: g.weather.snowCover, wind: g.weather.wind });
+    g.groundDetail.update(g.time, this.target, dist, { season: g.weather.season, snowCover: g.weather.snowCover, wind: g.weather.wind }, cam.position);
     const wu = g.water.mat.uniforms;
     wu.uNight.value = n; wu.uSky.value.copy(g.env.fog.color); wu.uSunDir.value.copy(g.env.sunDirection); wu.uSunColor.value.copy(g.env.sunColor);
     wu.uSkyTop.value.copy(g.env.hemi.color).multiplyScalar(0.55 * (1 - n * 0.9)).lerp(g.env.fog.color, g.env.overcast * 0.8);

@@ -52,6 +52,49 @@ function print(ctx: Brush, index: number) {
   ctx.restore();
 }
 
+// Two square notices share the unused half-row beside the wire. They read
+// as a local amenity placard and a lost-property flyer from across a street.
+function midwayNotices(c: Brush) {
+  for (const wifi of [false, true]) {
+    c.save();
+    c.translate(wifi ? 768 : 512, 512);
+    const ink = wifi ? '#fff7e1' : '#351f1b';
+    c.fillStyle = wifi ? '#145784' : '#ffc65b';
+    c.fillRect(0,0,256,256);
+    c.strokeStyle = ink; c.lineWidth = 4; c.strokeRect(9,9,238,238);
+    c.fillStyle = ink; c.textAlign = 'center';
+    c.font = 'bold 21px Arial'; c.fillText('SLOP CANNON',128,40);
+    if (wifi) {
+      c.lineWidth = 10; c.lineCap = 'round';
+      for (const r of [22,44,66]) {
+        c.beginPath(); c.arc(128,126,r,-2.34,-.80); c.stroke();
+      }
+      c.beginPath(); c.arc(128,126,7,0,Math.PI*2); c.fill();
+      c.font = '900 35px Arial Black, Arial'; c.fillText('FREE Wi-Fi',128,178,215);
+      c.font = 'bold 23px Arial'; c.fillText('For 0.8 seconds.',128,219);
+    } else {
+      c.font = '900 42px Arial Black, Arial'; c.fillText('MISSING',128,86,215);
+      c.save(); c.translate(130,127); c.rotate(-.19);
+      c.fillStyle = '#a13c27'; c.beginPath();
+      c.moveTo(-56,-21); c.lineTo(-33,-12); c.lineTo(-9,-27);
+      c.lineTo(23,-4); c.quadraticCurveTo(61,-2,58,14); c.lineTo(-58,14); c.fill();
+      c.fillStyle = '#fff1cf'; c.fillRect(-58,10,116,9);
+      c.strokeStyle = '#fff1cf'; c.lineWidth = 4;
+      for (let x=-4; x<24; x+=9) {
+        c.beginPath(); c.moveTo(x,-21 + .68*x); c.lineTo(x-8,-10 + .68*x); c.stroke();
+      }
+      c.restore();
+      c.font = '900 31px Arial Black, Arial'; c.fillText('LEFT SHOE',128,190,213);
+      c.font = 'bold 20px Arial'; c.fillText('Reward: right shoe.',128,222,211);
+    }
+    for (const x of [21,235]) for (const y of [21,235]) {
+      c.fillStyle = '#55585b'; c.beginPath(); c.arc(x,y,4,0,Math.PI*2); c.fill();
+      c.fillStyle = '#deded4'; c.fillRect(x-2,y-3,4,3);
+    }
+    c.restore();
+  }
+}
+
 function wire(ctx: Brush) {
   ctx.save();
   ctx.translate(0, WIRE[1]); ctx.beginPath(); ctx.rect(0, 0, WIRE[2], WIRE[3]); ctx.clip();
@@ -109,6 +152,7 @@ export function makeLotAtlas() {
   canvas.width = canvas.height = ATLAS_SIZE;
   const ctx = canvas.getContext('2d')!;
   wire(ctx);
+  midwayNotices(ctx);
   for (let i = 0; i < 4; i++) { print(ctx, i); tuft(ctx, i); }
   const atlas = new THREE.CanvasTexture(canvas);
   atlas.colorSpace = THREE.SRGBColorSpace;

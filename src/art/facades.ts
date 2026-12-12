@@ -1666,6 +1666,45 @@ export function registerFacades() {
   glow('neonCyan', '#34f5ff', '#6ef0f7');
   glow('neonLime', '#c6f432', '#c6f432');
   glow('neonRed', '#ff3b2f', '#e0453a');
+  // Projecting signs on the entertainment strip. The light comes from
+  // individual tubes in a dark housing, with a dim halo on the enamel.
+  const tubes: Record<string,string> = {
+    S: 'M35 7 C30 -1 12 0 12 12 C12 25 36 19 36 33 C36 46 18 48 11 39',
+    L: 'M12 2 V44 H36',
+    O: 'M12 14 A12 12 0 0 1 36 14 V32 A12 12 0 0 1 12 32 Z',
+    P: 'M12 44 V2 H23 C41 2 41 25 23 25 H13',
+    E: 'M36 2 H12 V44 H36 M12 22 H32',
+    N: 'M12 44 V2 L36 44 V2',
+    C: 'M36 12 C36 -1 12 -2 12 14 V32 C12 48 36 47 36 34',
+    U: 'M12 2 V32 A12 12 0 0 0 36 32 V2',
+    B: 'M12 44 V2 H22 C39 2 39 22 22 22 H13 M22 22 C41 22 41 44 22 44 H12',
+    A: 'M10 44 L24 2 L38 44 M15 30 H33',
+    T: 'M10 2 H38 M24 2 V44',
+  };
+  for (const [tile, word, ink] of [
+    ['neonLime','SLOP','#dbfb63'], ['neonCyan','OPEN','#7defff'],
+    ['neonPink','CLUB','#fc79b5'], ['neonRed','EATS','#ff7353'],
+  ]) {
+    decal('blade:' + tile, 48, 384, (c, w, h, layer) => {
+      fill(c, w, h, layer === 'e' ? '#050406' : '#263039');
+      c.fillStyle = ink;
+      c.fillRect(4, 6, 2, h-12); c.fillRect(w-6, 6, 2, h-12);
+      c.strokeStyle = ink; c.lineCap = 'round'; c.lineJoin = 'round'; c.lineWidth = 5;
+      if (layer === 'e') { c.shadowBlur = 4; c.shadowColor = ink; }
+      for (let i = 0; i < word.length; i++) {
+        c.save(); c.translate(0,42 + 69*i);
+        c.stroke(new Path2D(tubes[word[i]])); c.restore();
+      }
+      c.shadowBlur = 0;
+      for (let i = 0; i < 2; i++) {
+        c.beginPath(); c.moveTo(11,316+i*20); c.lineTo(24,335+i*20); c.lineTo(37,316+i*20);
+        c.lineWidth = 5; c.strokeStyle = ink; c.stroke();
+      }
+      for (let x = 10; x < 44; x += 9) {
+        circle(c,x,17,2); c.fill(); circle(c,x,h-14,2); c.fill();
+      }
+    }, true);
+  }
   glow('screenGlow', '#dfe9ff', '#cfd8e8');
   decal('vending', 96, 192, (c, w, h, L) => {
     if (L === 'e') {

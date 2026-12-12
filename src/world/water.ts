@@ -415,8 +415,35 @@ export function createWater(terrain: Terrain, colors: { shallow: number; deep: n
       float h1(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
       float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
         return mix(mix(h1(i),h1(i+vec2(1,0)),f.x), mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),f.x), f.y); }
-      float wave(vec2 p){
-        return vn(p*0.08 + vec2(uTime*0.05, uTime*0.03))*0.5 + vn(p*0.21 - vec2(uTime*0.07, -uTime*0.04))*0.3 + vn(p*0.6 + uTime*0.1)*0.2;
+      // Band-limit wave slopes in screen space: long swells carry the sun path
+      // into the distance, capillary ripples disappear before they alias.
+      float waveSlope(float phase) {
+        return cos(phase) * (1.0 - smoothstep(.7, 3.0, fwidth(phase)));
+      }
+      // Gradient of smooth noise in wind-aligned coordinates. Short wavelets
+      // merge and separate laterally, breaking up the regular long swell.
+      vec2 rippleSlope(vec2 p) {
+        vec2 i = floor(p), f = fract(p);
+        vec2 t = f*f*f*(f*(f*6.0-15.0)+10.0);
+        vec2 dt = 30.0*f*f*(f-1.0)*(f-1.0);
+        float a = h1(i), b = h1(i+vec2(1,0)), c = h1(i+vec2(0,1)), d = h1(i+1.0);
+        vec2 gradient = dt * vec2(mix(b-a,d-c,t.y),mix(c-a,d-b,t.x));
+        vec2 footprint = fwidth(p);
+        return gradient * (1.0-smoothstep(.22,.85,max(footprint.x,footprint.y)));
+      }
+      vec2 waterSlope(vec2 p, float inland, float wind, float windPatch) {
+        vec2 swell = vec2(.93,-.37), acrossSwell = vec2(-swell.y,swell.x);
+        vec2 chop = vec2(.68,.73), acrossChop = vec2(-chop.y,chop.x);
+        float along = dot(p,swell), across = dot(p,acrossSwell);
+        float bend = 1.2*sin(across*.089+sin(along*.044)) + (windPatch-.5)*6.0;
+        float train = along*.38 + bend - uTime*1.29;
+        float crossSea = dot(p,chop)*.67 + bend*.78 - uTime*1.63;
+        vec2 longRipples = rippleSlope(vec2(along*.74+bend,across*.25)-vec2(.71,.10)*uTime);
+        vec2 shortRipples = rippleSlope(vec2(dot(p,chop)*1.85+sin(train),dot(p,acrossChop)*.79)-vec2(1.05,-.13)*uTime);
+        vec2 slope = swell * (.031+.021*windPatch)*waveSlope(train) + chop*.036*waveSlope(crossSea);
+        slope += .093*swell*longRipples.x + .037*acrossSwell*longRipples.y;
+        slope += (.4+windPatch)*(.068*chop*shortRipples.x + .039*acrossChop*shortRipples.y);
+        return slope * wind * mix(1.0,.38,inland);
       }
       // expanding raindrop rings on a jittered grid
       float ripples(vec2 p) {
@@ -442,17 +469,21 @@ export function createWater(terrain: Terrain, colors: { shallow: number; deep: n
         float ground = texture2D(uHeight, huv).r;
         float outsideDepth = 30.0;
         float depth = mix(outsideDepth, vW.y - ground, inside);
+        // Convert the bed's pixel derivatives to metres of depth per metre
+        // on the surface. A shoaling sandbank and a cliff have different surf.
+        vec2 dx = dFdx(vW.xz), dy = dFdy(vW.xz);
+        float det = dx.x*dy.y - dx.y*dy.x;
+        vec2 bedGradient = (dFdx(depth)*vec2(dy.y,-dy.x) + dFdy(depth)*vec2(-dx.y,dx.x)) / max(abs(det),1e-8);
+        float bankSlope = length(bedGradient);
+        float contour = max(fwidth(depth), .018);
         if (depth < -0.02) discard;
         float camD = length(cameraPosition - vW);
-        // widen the sampling footprint and calm the normals with distance so
-        // far water doesn't alias into white noise
-        float e = 0.8 + camD * 0.004;
-        float inl0 = inside * texture2D(uInland, clamp(uv, 0.0, 1.0)).r;
-        float amp = 2.2 * uWindAmp * (1.0 - 0.85 * smoothstep(250.0, 2600.0, camD)) * (1.0 - 0.55 * inl0);
+        float inland = inside * texture2D(uInland, clamp(uv, 0.0, 1.0)).r;
         vec4 flow = texture2D(uFlow, clamp(uv, 0.0, 1.0)) * inside;
         vec2 flowing = vW.xz - flow.rg * uTime * (.45 + uWindAmp * .15) * flow.a;
-        float c0 = wave(flowing), cx = wave(flowing + vec2(e,0.0)), cz = wave(flowing + vec2(0.0,e));
-        vec3 n = normalize(vec3((c0-cx)*amp*0.8/e, 1.0, (c0-cz)*amp*0.8/e));
+        float windPatch = vn(flowing*.041 + vec2(-.032,.017)*uTime);
+        vec2 slope = waterSlope(flowing, inland, uWindAmp, windPatch);
+        vec3 n = normalize(vec3(-slope.x,1.0,-slope.y));
         if (uRain > 0.01 && camD < 400.0) {
           float k = uRain * (1.0 - smoothstep(120.0, 400.0, camD));
           float r0 = ripples(vW.xz), rx = ripples(vW.xz + vec2(0.05, 0.0)), rz = ripples(vW.xz + vec2(0.0, 0.05));
@@ -462,7 +493,6 @@ export function createWater(terrain: Terrain, colors: { shallow: number; deep: n
         float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, viewDir), 0.0), 5.0);
         float dT = smoothstep(0.0, 9.0, depth);
         // open sea vs rivers / lakes / bayous (tea-dark, mirror-calm)
-        float inland = inside * texture2D(uInland, clamp(uv, 0.0, 1.0)).r;
         vec3 base = mix(mix(uShallow, uDeep, dT), mix(uInShallow, uInDeep, smoothstep(0.0, 4.0, depth)), inland);
         // Severity bands are presentation styling, not chemical classifications.
         float pollution = max(uPollution, texture2D(uPollutionField, clamp(uv, 0.0, 1.0)).r * ${WATER_POLLUTION_RANGE.toFixed(1)} * inside);
@@ -482,10 +512,12 @@ export function createWater(terrain: Terrain, colors: { shallow: number; deep: n
         vec3 refl = skyR;
         float rk = 0.85;
         if (uReflOn > 0.5) {
-          // planar reflection: project the surface point with the mirrored camera,
-          // wobble it by the wave normal (less far away)
+          // Project the bend in the reflected ray through the mirror's own lens.
+          // Its axes rotate with the camera, including when looking along the bank.
           vec4 rc = uReflMat * vec4(vW.x, ${WATER.toFixed(1)} + uLevel, vW.z, 1.0);
-          vec2 ruv = rc.xy / rc.w + n.xz * 0.045 * (1.0 - smoothstep(150.0, 2500.0, camD));
+          vec3 flatRay = vec3(-viewDir.x,viewDir.y,-viewDir.z);
+          vec4 bend = uReflMat * vec4((rd-flatRay) * min(55.0,camD*.20),0.0);
+          vec2 ruv = (rc.xy+bend.xy)/(rc.w+bend.w);
           float inView = step(0.0, ruv.x) * step(ruv.x, 1.0) * step(0.0, ruv.y) * step(ruv.y, 1.0);
           vec3 tex = textureLod(uRefl, clamp(ruv, 0.001, 0.999), 0.0).rgb;
           // the mirror sees above the fog, so fade it into the sky tint far away
@@ -502,7 +534,8 @@ export function createWater(terrain: Terrain, colors: { shallow: number; deep: n
         vec3 transmission = exp(-absorption * path);
         if (uRefractionOn > .5) {
           vec2 suv = gl_FragCoord.xy / uViewport;
-          vec2 refracted = clamp(suv + n.xz * .012 * (1.0 - exp(-depth * .3)), vec2(.001), vec2(.999));
+          vec2 screenSlope = (viewMatrix * vec4(n.x,0.0,n.z,0.0)).xy;
+          vec2 refracted = clamp(suv + screenSlope * .014 * (1.0 - exp(-depth * .3)), vec2(.001), vec2(.999));
           float sceneD = sceneDistance(textureLod(uSceneDepth, refracted, 0.0).r);
           // A distorted sample that crosses foreground land must not drag it under water.
           if (sceneD < vViewDepth + .05) {
@@ -511,30 +544,48 @@ export function createWater(terrain: Terrain, colors: { shallow: number; deep: n
           }
           path = min(path, max(0.0, sceneD - vViewDepth));
           transmission = exp(-absorption * path);
-          base = textureLod(uSceneColor, refracted, 0.0).rgb * transmission + base * (1.0 - transmission);
+          vec3 bottom = textureLod(uSceneColor,refracted,0.0).rgb;
+          // Surface waves concentrate sunlight on a shallow, visible bed.
+          // Follow the incident light back to its point of entry at the surface.
+          float sunThrough = smoothstep(.12,.58,uSunDir.y) * (1.0-dirty) * (1.0-uRain);
+          float shoal = smoothstep(.06,.45,depth) * (1.0-smoothstep(1.8,5.0,depth));
+          if (sunThrough*shoal > .01) {
+            vec2 entry = flowing + uSunDir.xz*depth/max(.35,uSunDir.y);
+            float fold = vn(entry*.93 + vec2(.13,-.10)*uTime + slope*1.8);
+            float ribbon = 1.0-smoothstep(.018,.09,abs(fold-.49));
+            float resolved = 1.0-smoothstep(.10,.65,max(length(dx),length(dy)));
+            bottom *= 1.0 + (.32*ribbon-.035)*uSunColor*sunThrough*shoal*resolved*min(uWindAmp,1.0);
+          }
+          base = bottom*transmission + base*(1.0-transmission);
         }
         vec3 col = mix(base, refl, clamp(fres * 1.1, 0.0, rk));
         vec3 h = normalize(uSunDir + viewDir);
-        float spec = pow(max(dot(n, h), 0.0), mix(420.0, 80.0, smoothstep(300.0, 3000.0, camD))) * (1.0 - uNight);
-        col += uSunColor * spec * mix(1.5, 0.55, smoothstep(300.0, 3000.0, camD)) * (1.0 - uRain * 0.7);
+        float sunFacing = max(dot(n,h),0.0);
+        float unresolved = smoothstep(.36,2.2,max(length(dx),length(dy)));
+        float spec = pow(sunFacing,mix(1760.0,185.0,unresolved)) * mix(2.4,.66,unresolved);
+        spec += .18 * pow(sunFacing,106.0);
+        col += uSunColor * spec * (1.0-uNight) * (1.0-uRain*.7) * smoothstep(-.02,.04,uSunDir.y);
         // a silver moon path at night
         vec3 hm = normalize(uMoonDir + viewDir);
         col += vec3(0.72, 0.8, 1.0) * pow(max(dot(n, hm), 0.0), 140.0) * uMoonLight * 5.0 * step(0.0, uMoonDir.y) * uNight;
-        // surf: foam lines rolling in over the shallows (bigger on open coast)
-        float shore = (1.0 - smoothstep(0.0, 2.2, depth)) * (1.0 - inland * 0.85);
-        // Dividing depth by its screen gradient keeps a contour ribbon readable
-        // on both steep banks and shallow beaches, without a white polygon rim.
-        float contour = max(fwidth(depth), .018);
-        float roll = sin(depth * 5.5 - uTime * 1.6 + vn(flowing * 0.05) * 6.0);
-        float surf = smoothstep(0.55, 0.95, roll) * shore * smoothstep(0.02, 0.25, depth) * (0.4 + 0.6 * vn(vW.xz * 0.2 + uTime * 0.2));
-        // the lap line at the edge: broken up, and mostly a coastal thing (rivers and ponds
-        // get a dark wet margin instead of a white rim; playtest 5: "angular bright shorelines")
-        float edge = (1.0 - smoothstep(0.0, 0.45, depth)) * smoothstep(0.3, 0.75, vn(vW.xz*0.5 + uTime*0.3)) * smoothstep(0.25, 0.6, vn(vW.xz * 0.06)) * (1.0 - inland * 0.8);
+        // A narrow breaking lip leaves a patchy raft of bubbles on the seaward
+        // side. Positive time runs the crest toward shallower water. Limit the
+        // slope estimate on irregular beds so each rock does not spawn a ring.
+        float beach = 1.0-smoothstep(.08,.48,bankSlope);
+        float breaker = depth*mix(5.0,2.8,beach) + 1.85*uTime + windPatch*4.1;
+        float phase = fract(breaker/6.2831853);
+        float wash = (1.0-smoothstep(.025,.33,phase)) * smoothstep(0.0,.035,phase);
+        float holes = vn(flowing*.68 + vec2(.10,-.06)*uTime);
+        float broken = smoothstep(.27,.67,windPatch*.62+holes*.38);
+        float surf = wash * broken * (1.0-smoothstep(.3,mix(.72,2.35,beach),depth));
+        surf *= smoothstep(.025,.18,depth)*(1.0-inland)*min(uWindAmp,1.6);
+        float edge = (1.0-smoothstep(.035,.27,depth)) * broken * (.28+.47*holes) * (1.0-inland);
         col *= 1.0 - 0.3 * inland * (1.0 - smoothstep(0.0, 0.8, depth));
         float riverLap = (1.0 - smoothstep(.06 + contour, .22 + contour * 2.0, depth)) * smoothstep(.015, .08, depth);
         riverLap *= smoothstep(.55, .85, vn(flowing * .22)) * inland * .32;
-        float foam = max(max(edge, riverLap), surf * uWindAmp);
-        col = mix(col, vec3(0.86) * mix(1.0, 0.16, uNight), foam * .6 * (1.0 - min(1.0, pollution) * .5));
+        float foam = clamp(max(max(edge,riverLap),surf),0.0,1.0);
+        vec3 foamLight = mix(vec3(.78,.84,.82),uSunColor,.21) * mix(.16,1.0,light);
+        col = mix(col,foamLight,foam*.86*(1.0-min(1.0,pollution)*.5));
         // winter ice creeping in from the banks
         float ice = 0.0;
         if (uIce > 0.001) {
@@ -558,7 +609,8 @@ export function createWater(terrain: Terrain, colors: { shallow: number; deep: n
         // the contour itself wanders a little, by -15 to +7 cm of depth (metres of bank on a gentle slope): the water laps
         // an uneven margin instead of laying a ruler along the bank. It mostly pulls the edge back into the water (4 cm on
         // average); where the ground stands above the plane the terrain hides it anyway
-        float dEdge = depth + (vn(vW.xz * 0.8) - 0.75) * 0.17 + (vn(vW.xz * 3.3) - 0.5) * 0.05;
+        float swash = cos(breaker)*mix(.045,.15,beach) * (1.0-inland) * min(uWindAmp,1.5);
+        float dEdge = depth + swash + (vn(vW.xz * 0.8) - 0.75) * 0.17 + (vn(vW.xz * 3.3) - 0.5) * 0.05;
         alpha *= mix(smoothstep(0.0, 0.35, dEdge), 1.0, ice);
         gl_FragColor = vec4(col, alpha);
         #include <tonemapping_fragment>

@@ -12,7 +12,7 @@ const server = await createServer({ root, cacheDir: path.resolve(out, '.vite-' +
 let bad = 0;
 const check = (label, ok, detail) => { console.log(ok ? 'OK  ' : 'FAIL', label, detail ?? ''); if (!ok) bad++; };
 try {
-  const [{ MB }, { Rng }, office, com, res] = await Promise.all([
+  const [{ MB, S }, { Rng }, office, com, res] = await Promise.all([
     server.ssrLoadModule('/src/buildings/mesh.ts'), server.ssrLoadModule('/src/core/rng.ts'),
     server.ssrLoadModule('/src/buildings/office.ts'), server.ssrLoadModule('/src/buildings/comHigh.ts'), server.ssrLoadModule('/src/buildings/resHigh.ts'),
   ]);
@@ -35,6 +35,65 @@ try {
     }
     return Number.isFinite(x0) ? [x0, x1, z0, z1] : [0, 0, 0, 0];
   };
+  // The shaft is the continuous wall behind shallow mullions and narrow stair
+  // enclosures. Keep the full outline where a wing is wide or deep, or where
+  // no continuous wall can be identified behind the projection.
+  const shaftSection = (geometry, y) => {
+    const p = geometry.getAttribute('position').array, n = geometry.getAttribute('normal');
+    const outline = section(p, y), walls = Array.from({ length: 4 }, () => new Map());
+    for (let i = 0; i < p.length; i += 9) {
+      const axis = Math.abs(n.getX(i / 3)) > .9999 ? 0 : Math.abs(n.getZ(i / 3)) > .9999 ? 2 : -1;
+      if (axis < 0) continue;
+      const crossings = [];
+      for (const [a,b] of [[i,i+3],[i+3,i+6],[i+6,i]]) {
+        const ya = p[a+1], yb = p[b+1];
+        if (ya === yb || y < Math.min(ya,yb) || y > Math.max(ya,yb)) continue;
+        crossings.push(p[a+2-axis] + (p[b+2-axis]-p[a+2-axis]) * (y-ya)/(yb-ya));
+      }
+      if (crossings.length < 2) continue;
+      const side = axis + Number(n.getComponent(i/3, axis) > 0);
+      const plane = Math.round(p[i+axis]*1000)/1000;
+      if (!walls[side].has(plane)) walls[side].set(plane, []);
+      walls[side].get(plane).push([Math.min(...crossings),Math.max(...crossings)]);
+    }
+    const coverage = spans => {
+      let length = 0, end = -Infinity;
+      for (const [a,b] of spans.sort((u,v) => u[0]-v[0])) {
+        length += Math.max(0, b-Math.max(a,end));
+        end = Math.max(end,b);
+      }
+      return length;
+    };
+    return outline.map((edge, side) => {
+      const low = side < 2 ? outline[2] : outline[0], high = side < 2 ? outline[3] : outline[1];
+      const across = high-low;
+      const planes = [...walls[side]].map(([at,spans]) => ({ at, width:coverage(spans),
+        cornerFrame: spans.some(([a]) => a <= low+.001) && spans.some(([,b]) => b >= high-.001) }))
+        .sort((a,b) => Math.abs(a.at-edge)-Math.abs(b.at-edge));
+      for (const { at,width,cornerFrame } of planes) {
+        if (Math.abs(at-edge) > .551) break; // largest modeled blade is 0.55 m
+        // On a framed tower the paired corner columns define the perimeter;
+        // its glazing sits inboard on both adjoining elevations.
+        if (Math.abs(at-edge) < .001 && cornerFrame) return edge;
+        if (width >= across*.5) return at;
+        if (width >= across*.2) break; // a projecting wing is part of the shaft
+      }
+      return edge;
+    });
+  };
+  const probe = (width, projection, framed = false) => {
+    const mb = new MB(), wall = S('plain');
+    mb.box(-4,4,0,3,-4,4,wall);
+    if (framed) {
+      for (const x of [-4,4]) for (const z of [-4,4])
+        mb.box(x-projection,x+projection,0,3,z-projection,z+projection,wall);
+    } else mb.box(-width/2,width/2,0,3,4,4+projection,wall);
+    const g = mb.build(), face = shaftSection(g,1)[3];
+    g.dispose(); return face;
+  };
+  check('shaft measurement retains wide wings, deep projections and corner frames', probe(.4,.55) === 4
+    && Math.abs(probe(2,.55)-4.55) < .001 && Math.abs(probe(.4,.8)-4.8) < .001
+    && Math.abs(probe(0,.12,true)-4.12) < .001);
   const rows = [];
   for (const [zone, level, brand, gen] of families) for (const [w, d] of [[1, 1], [1, 4], [4, 1], [2, 2], [2, 3], [3, 2], [3, 3], [4, 4]]) for (let i = 0; i < 16; i++) {
     const seed = 1776 + i * 7919, W = w * 8, D = d * 8;
@@ -64,7 +123,7 @@ try {
       return area;
     };
     const podiumHeight = [8, 12].find(y => roofArea(y) >= podiumWidth * podiumDepth * .96) ?? null;
-    const shaft = podiumHeight === null ? null : section(p, podiumHeight + 1);
+    const shaft = podiumHeight === null ? null : shaftSection(geo, podiumHeight + 1);
     const shaftRatio = shaft ? [(shaft[1] - shaft[0]) / podiumWidth, (shaft[3] - shaft[2]) / podiumDepth] : null;
     const signature = profile.flatMap((b) => b.map((v, k) => Math.round(v / (k < 2 ? W : D) * 20))).join(',');
     const again = make();

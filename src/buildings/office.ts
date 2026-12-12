@@ -8,6 +8,7 @@ import { signTile as sign } from './comLow';
 import { pickArch } from './archetypes';
 import { towerForm, towerShaft, towerPodium, setback, fitPlate, shoulderHeight, type Plate } from './towerForm';
 import { civicCornice } from './civicCornice';
+import { officeCrown } from './officeCrown';
 
 function pickBrand(g: GenCtx, arch: Archetype): Brand {
   const given = brandById(g.spec.brand);
@@ -143,12 +144,15 @@ function tower(g: GenCtx, b: Brand, mega: boolean) {
   const shaftH = perStage * fh * (stages - 0.2) + 6 - lobby;
   let y = lobby, plate = towerShaft({ x0, x1, z0, z1 }, form);
   const aluminium = S('plain', hq ? 0x79888e : 0xa1acac);
-  const intake = M('grille', 5, 2, 0x708086);
+  // The plant-floor louvres are uninterrupted horizontal blades. One patch
+  // per side avoids subdividing a metre-high band into tiled quads.
+  const intake = S('grille', 0x9aacae);
   const clipped = !hq && (form.kind % 2 === 0 || W >= 24 && form.kind === 1);
   const flank = !hq && form.kind % 3 === 1 && W >= 20 ? FAC.officeBand(undefined, 0xc7c6b6) : fac;
   flank.floorPhase = fac.floorPhase;
   if (hq) plate = { x0: plate.x0 + 0.12, x1: plate.x1 - 0.12, z0: plate.z0 + 0.12, z1: plate.z1 - 0.12 };
   let original = { x0, x1, z0, z1 };
+  let crownFoot = plate, crownBase = 0, corner = 0;
   for (let s = 0; s < stages; s++) {
     const fraction = stages === 2 ? shoulderHeight(form) : s === 0 ? shoulderHeight(form) * 0.72 : 0.72 + form.kind * 0.025;
     const y1 = s === stages - 1 ? lobby + shaftH : lobby + Math.round(shaftH * fraction / fh) * fh;
@@ -156,9 +160,13 @@ function tower(g: GenCtx, b: Brand, mega: boolean) {
     // Raised lips cast a shadow at each setback. Service floors break the run of occupied glass.
     const band = s < stages - 1 ? Math.min(1.45, (y1 - y) * 0.16) : 0.45;
     const cut = clipped ? Math.min(a1 - a0, c1 - c0) * .23 : 0;
-    officeStoreys(g, plate, y, y1 - band, fac, flank, cut);
+    const terminal = s === stages-1;
+    const shoulder = terminal ? Math.min((y1-y)*.23,Math.max(1.4,Math.min(a1-a0,c1-c0)*.23),4.2) : 0;
+    const ceiling = y1 - shoulder;
+    if (terminal) { crownFoot = plate; crownBase = ceiling; corner = cut; }
+    officeStoreys(g, plate, y, ceiling - band, fac, flank, cut);
     const trim = s < stages - 1 ? intake : aluminium;
-    officeStoreys(g, {x0:a0-.12,x1:a1+.12,z0:c0-.12,z1:c1+.12}, y1 - band, y1, trim, trim, cut, ROOF.flat(0x6d787a));
+    officeStoreys(g, {x0:a0-.12,x1:a1+.12,z0:c0-.12,z1:c1+.12}, ceiling - band, ceiling, trim, trim, cut, ROOF.flat(0x6d787a));
     // Continuous projecting blades break up long elevations. They run along the
     // straight frontage only: a fin placed on a clipped corner used to hang in space.
     if (!hq && a1 - a0 > 9 && form.kind % 2 === 0) {
@@ -170,14 +178,14 @@ function tower(g: GenCtx, b: Brand, mega: boolean) {
         const left = front ? a0 : a0 + cut, right = front ? a1 - cut : a1;
         for (let i = 1; i < bays; i++) {
           const ex = left + (right - left) * i / bays;
-          mb.box(ex - halfWidth, ex + halfWidth, y, y1 - band,
+          mb.box(ex - halfWidth, ex + halfWidth, y, ceiling - band,
             front ? c1 : c0 - projection, front ? c1 + projection : c0,
             { f: front ? aluminium : null, b: front ? null : aluminium, l: reveal, r: reveal, top: aluminium });
         }
       }
     }
     // lime edge strips on SLOP HQ
-    if (hq) for (const [ex, ez] of [[a0, c1], [a1, c1], [a0, c0], [a1, c0]]) mb.box(ex - 0.12, ex + 0.12, y, y1, ez - 0.12, ez + 0.12, S('neonLime'));
+    if (hq) for (const [ex, ez] of [[a0, c1], [a1, c1], [a0, c0], [a1, c0]]) mb.box(ex - 0.12, ex + 0.12, y, ceiling, ez - 0.12, ez + 0.12, S('neonLime'));
     y = y1;
     // setbacks only while the floor plate stays deep enough
     plate = setback(plate, form, s === stages - 1 ? 0.65 : 1);
@@ -187,36 +195,36 @@ function tower(g: GenCtx, b: Brand, mega: boolean) {
     original = { x0: original.x0 + ins, x1: original.x1 - ins, z0: original.z0 + ins, z1: original.z1 - ins };
   }
   const { x0: a0, x1: a1, z0: c0, z1: c1 } = plate;
-  // crown: signs on all four sides
+  // Keep the original top datum for the lift plant and aviation equipment.
+  // Signs fasten to the last straight facade, below the new pitched roof.
   const cw = a1 - a0, cd = c1 - c0;
   const crownTile = hq ? 'lm:slopHQ' : sign(b);
   const ch = hq ? Math.min(cw, cd) * 0.5 : Math.min(cw, 12) / 4;
-  const crownMat = M('grille', 4, 4, 0x4b5157);
-  mb.box(a0, a1, y, y + ch + 0.6, c0, c1, { side: crownMat, top: ROOF.flat(0x444444) });
-  const sw = hq ? cw * 0.95 : Math.min(cw - 1, 12);
+  const sw = Math.min(crownFoot.x1-crownFoot.x0-corner-.22, hq ? cw*.95 : Math.min(cw-1,12));
   const shh = hq ? ch : sw / 4;
-  mb.decal('+z', (a0 + a1) / 2, y + 0.3, c1, sw, shh, S(crownTile), 0.05);
-  mb.decal('-z', (a0 + a1) / 2, y + 0.3, c0, sw, shh, S(crownTile), 0.05);
+  const signTop = crownBase-.64, signX = (crownFoot.x0+crownFoot.x1)/2;
+  mb.decal('+z', signX-corner/2, signTop-shh, crownFoot.z1, sw, shh, S(crownTile), .06);
+  mb.decal('-z', signX+corner/2, signTop-shh, crownFoot.z0, sw, shh, S(crownTile), .06);
   if (hq || mega) {
-    const sd = hq ? cd * 0.95 : Math.min(cd - 1, 12);
-    mb.decal('+x', (c0 + c1) / 2, y + 0.3, a1, sd, hq ? ch : sd / 4, S(crownTile), 0.05);
-    mb.decal('-x', (c0 + c1) / 2, y + 0.3, a0, sd, hq ? ch : sd / 4, S(crownTile), 0.05);
+    const sd = Math.min(crownFoot.z1-crownFoot.z0-corner-.22, hq ? cd*.95 : Math.min(cd-1,12));
+    const sh = hq ? ch : sd/4, signZ = (crownFoot.z0+crownFoot.z1)/2;
+    mb.decal('+x', signZ-corner/2, signTop-sh, crownFoot.x1, sd, sh, S(crownTile), .06);
+    mb.decal('-x', signZ+corner/2, signTop-sh, crownFoot.x0, sd, sh, S(crownTile), .06);
   }
   y += ch + 0.6;
-  let equipmentPlate = plate;
-  // A screened elevator and plant penthouse on broad roofs, offset toward the service core.
   if (!hq && Math.min(cw, cd) >= 5.5 && form.kind !== 5) {
-    const left = a0 + cw * (form.kind % 2 ? 0.10 : 0.36), right = left + cw * 0.48;
-    const back = c0 + cd * 0.18, front = c0 + cd * 0.72, top = y + Math.min(4.6, cw * 0.30);
-    mb.box(left, right, y, top, back, front, { side: intake, top: null });
-    mb.box(left - 0.12, right + 0.12, top, top + 0.18, back - 0.12, front + 0.12, { side: aluminium, top: ROOF.flat(0x788184) });
-    equipmentPlate = { x0: left, x1: right, z0: back, z1: front };
-    y = top + 0.18;
+    y += Math.min(4.6,cw*.30)+.18;
   }
+  const rw = crownFoot.x1-crownFoot.x0, rd = crownFoot.z1-crownFoot.z0;
+  // Wider plant floors span a barrel, folded roof or clerestory.
+  // The narrower shafts finish in a stepped lantern, screen or shed.
+  const profile = (Math.min(rw,rd)>=9 ? [0,2,3] : [1,4,5])[form.kind%3];
+  const equipmentPlate = officeCrown(mb,crownFoot,crownBase,y,profile,rd>=rw,corner);
   // spire with an aircraft light
   if (mega) {
-    mb.lathe((a0 + a1) / 2, (c0 + c1) / 2, [[0.8, y], [0.2, y + 18]], 6, M('metal', 2, 2, 0xc8ccd0));
-    mb.boxC((a0 + a1) / 2, (c0 + c1) / 2, 0.6, 0.6, y + 18, 0.6, S('neonRed'));
+    const mastX=(equipmentPlate.x0+equipmentPlate.x1)/2, mastZ=(equipmentPlate.z0+equipmentPlate.z1)/2;
+    mb.lathe(mastX, mastZ, [[0.8, y], [0.2, y + 18]], 6, M('metal', 2, 2, 0xc8ccd0));
+    mb.boxC(mastX, mastZ, 0.6, 0.6, y + 18, 0.6, S('neonRed'));
     if (hq) g.em.push({ kind: 'sparkle', pos: [(a0 + a1) / 2, y + 2, c1] });
   } else {
     fitPlate(mb, original, equipmentPlate);

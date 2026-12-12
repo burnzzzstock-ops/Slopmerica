@@ -13,6 +13,7 @@ import { createGroundTextures } from './groundTextures';
 import { groveAlbedo, DISTANT_FOREST_LIGHT, ForestFloor } from './forestFloor';
 import { withVisualRandom } from '../render/visualRandom';
 import { batchGroundSurface } from '../render/groundSurfaceBatch';
+import { BLOCKS, BLOCK_PARS } from '../render/blockHeights';
 
 export const enum Paint {
   None = 0,
@@ -186,6 +187,7 @@ export class Terrain {
       sh.uniforms.tDetail = { value: detail };
       sh.uniforms.uGroveAlbedo = { value: groveAlbedo(this.map.def.palette.grass2) };
       sh.uniforms.tForestFloor = { value: this.forestFloor.texture };
+      Object.assign(sh.uniforms, BLOCKS);
       sh.uniforms.tClearedForest = { value: this.forestFloor.clearedTexture };
       sh.uniforms.tInfo = INFO_OVERLAY.tex;
       sh.uniforms.uInfoOn = INFO_OVERLAY.on;
@@ -206,6 +208,7 @@ export class Terrain {
 precision highp sampler2DArray;
 uniform sampler2DArray tDetail;
 uniform sampler2D tForestFloor;
+${BLOCK_PARS}
 uniform sampler2D tClearedForest;
 float gCanopy;
 float gGrove;
@@ -328,6 +331,22 @@ uniform float uLandOn;`,
   float crownNoise = tn(vWPos.xz * 0.092);
   gCanopy = smoothstep(0.35, 0.70, floorMask.r) * soil;
   float groundLuma = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+  // Disturbed ground at developed edges. The two footprint scales separate
+  // a building's contact shadow from weathering across the block. Keep
+  // vegetation, clear-cut scars, steep rock, paving and shore sand intact.
+  vec2 uvBlock = (vWPos.xz - uBlockRect.xy) * uBlockRect.z;
+  float strength = blockWeight(uvBlock) * soil * (1. - gCanopy) * (1. - floorMask.y);
+  if (strength > .001 && uInfoOn < .5) {
+    float contact = textureLod(uBlockMap, uvBlock, 2.4).g;
+    float urban = smoothstep(.005, .165, textureLod(uBlockMap, uvBlock, 4.).g);
+    float track = tn(vWPos.xz * .094 + 3.) * .56 + b.a * .44;
+    float aggregate = smoothstep(.34, .63, track + .25 * contact);
+    vec3 ballast = vec3(.13,.111,.088) * (.56 + .74 * b.a + .52 * (a.a - .5) * fadeFine);
+    vec3 urbanSoil = mix(diffuseColor.rgb * vec3(.63,.76,.73), ballast, aggregate);
+    diffuseColor.rgb = mix(diffuseColor.rgb, urbanSoil, urban * strength);
+    diffuseColor.rgb *= 1. - .54 * strength * smoothstep(.03, .60, contact);
+    groundLuma = dot(diffuseColor.rgb, vec3(.2126,.7152,.0722));
+  }
   vec3 understory = mix(diffuseColor.rgb, vec3(groundLuma), 0.38);
   understory *= mix(vec3(0.91, 0.98, 1.02), vec3(1.03, 0.97, 0.83), crownNoise);
   understory *= groundLuma * mix(0.55, 0.65, crownNoise) / max(0.001, dot(understory, vec3(0.2126, 0.7152, 0.0722)));

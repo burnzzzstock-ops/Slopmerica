@@ -90,8 +90,13 @@ function patchFogChunks() {
   #endif
   vec3 airRay = vFogWorld - cameraPosition;
   float airDistance = length(airRay);
-  float sunForward = pow(max(dot(airRay / max(airDistance, .001), aerialSunDirection), 0.0), 8.0);
-  vec3 airTint = fogColor + aerialSunTint * sunForward * .2;
+  vec3 airDirection = airRay / max(airDistance, .001);
+  float sunForward = pow(max(dot(airDirection, aerialSunDirection), 0.0), 8.0);
+  // At long distances the tops of ridges take on the darker upper sky.
+  // Keep the sunlit veil low so it doesn't bleach the entire skyline.
+  float aboveHorizon = smoothstep(.01, .38, airDirection.y);
+  vec3 airTint = fogColor * (1.0 - aboveHorizon * vec3(.44,.35,.22))
+               + aerialSunTint * sunForward * (.20 - .12 * aboveHorizon);
   // Local industrial dust hugs the ground and follows the real pollution grid.
   vec2 airUV = (vFogWorld.xz + 3072.0) / 6144.0;
   float airInside = step(0.0, airUV.x) * step(airUV.x, 1.0) * step(0.0, airUV.y) * step(airUV.y, 1.0);
@@ -153,7 +158,8 @@ const C_SMOKE_SUN = new THREE.Color(0xff2a08);
 const C_HEAT_H = new THREE.Color(0xf2d2a2);
 const C_HEAT_Z = new THREE.Color(0x9fb8d0);
 const C_MIST = new THREE.Color(0xd4dadf);
-const C_LP = new THREE.Color(0xff8a3c);
+// Scattered mixture of warm street lighting and neutral office light.
+const C_LP = new THREE.Color(0xb2a09b);
 const C_MOON = new THREE.Color(0x9fb4ff);
 const C_NIGHT_SKY = new THREE.Color(0x6f86c8);
 const C_SNOW_GROUND = new THREE.Color(0xdfe6f0);
@@ -206,7 +212,12 @@ void main() {
   col += uBelt * pow(1.0 - side, 2.0) * exp(-abs(y - 0.07) * 11.0);
   float sd = dot(dir, uSunDir);
   float sdc = max(sd, 0.0);
-  col += uSunColor * (pow(sdc, 10.0) * 0.05 + pow(sdc, 90.0) * 0.22) * uSunVis;
+  // Forward scattering from aerosols grows rapidly near a grazing sun.
+  // Work in angular distance to keep the aureole independent of camera zoom.
+  float grazing = 1.0 - smoothstep(.02, .32, uSunDir.y);
+  float aureole = grazing / (1.0 + 480.0 * (1.0 - min(sdc, 1.0)));
+  vec3 solar = mix(uSunColor, vec3(1., .63, .38), .48 * grazing);
+  col += solar * (.05 * pow(sdc, 10.) + .22 * pow(sdc, 90.) + 2.8 * aureole) * uSunVis;
 
   // Milky Way (the stars themselves are Points)
   if (uStars > 0.002) {
@@ -247,7 +258,7 @@ void main() {
 
   // sun disc
   float disc = smoothstep(cos(uSunSize), cos(uSunSize * 0.8), sd);
-  col += uSunColor * disc * 24.0 * uSunVis;
+  col += solar * disc * 24.0 * uSunVis;
 
   // clouds: a noise field projected onto a plane overhead
   float cloud = 0.0;
@@ -393,7 +404,8 @@ export class Environment {
   private envScene?: THREE.Scene;
   private envMat?: THREE.ShaderMaterial;
   private envKey = '';
-  private envT = 0;
+  private envT = -Infinity;
+  private bakedLight = '';
 
   constructor(private scene: THREE.Scene, private def: MapDef, q: Quality, private renderer?: THREE.WebGLRenderer) {
     this.aerial = installAerialPerspective(scene);
@@ -539,7 +551,7 @@ export class Environment {
   }
 
   /** Advance clock (hours) and update lighting; focus = camera target for the shadow box. */
-  update(dtHours: number, focus: THREE.Vector3, viewDist: number, camPos?: THREE.Vector3) {
+  update(dtHours: number, focus: THREE.Vector3, viewDist: number, camPos?: THREE.Vector3, exactLight = false) {
     void camPos; // the dome and stars follow the camera in their shaders
     this.hour = (((this.hour + dtHours) % 24) + 24) % 24;
     const now = performance.now() / 1000;
@@ -586,14 +598,19 @@ export class Environment {
     const smog = THREE.MathUtils.clamp(this.smog, 0, 1);
     const lp = THREE.MathUtils.clamp(this.lightPollution, 0, 1);
     const sodium = lp * this.night * THREE.MathUtils.smoothstep(-elev, 4, 11);
-    addScaled(this.horizon, C_LP, sodium * .28);
-    addScaled(this.zenith, C_LP, sodium * .055);
+    addScaled(this.horizon, C_LP, sodium * .114);
+    addScaled(this.zenith, C_LP, sodium * .009);
 
     // ---- weather tints
     const lumH = this.horizon.r * 0.3 + this.horizon.g * 0.59 + this.horizon.b * 0.11;
     const dim = 1 - this.precip * 0.45 - this.storm * 0.35;
-    this.zenith.lerp(this.tmp.copy(C_OVERCAST).multiplyScalar(lumH * 0.95 * dim), oc);
+    // Retain a cool vault over the warm horizon in broken cloud. Heavy
+    // overcast, storms and smoke still own the sky in their respective looks.
+    const lowSun = THREE.MathUtils.smoothstep(elev, -10, -4) * (1 - THREE.MathUtils.smoothstep(elev, 4, 18));
+    this.zenith.lerp(this.tmp.copy(C_OVERCAST).multiplyScalar(lumH * 0.95 * dim), oc * (1 - lowSun * clear));
     this.horizon.lerp(this.tmp.copy(C_OVERCAST).multiplyScalar(lumH * 1.02 * dim), oc);
+    const twilight = lowSun * (1 - THREE.MathUtils.smoothstep(elev, -3, 1));
+    this.horizon.lerp(this.tmp.setRGB(.13, .224, .286), twilight * (.23 + .2 * oc));
     if (this.storm > 0) {
       const day = 0.15 + daylight * 0.85;
       this.zenith.lerp(this.tmp.copy(C_STORM_Z).multiplyScalar(day), this.storm);
@@ -687,9 +704,16 @@ export class Environment {
     // fog still handles valley mist. Do not add more haze in dense weather.
     const dusk = THREE.MathUtils.smoothstep(elev, -11, -5) * (1 - THREE.MathUtils.smoothstep(elev, 0, 10));
     const haze = this.def.sky.fogDensity * this.fogMul * (1 + this.haze * .6 + smog * 1.4);
-    this.fog.density = Math.max(haze, dusk * (.00036 + .0007 * lp));
+    this.fog.density = Math.max(haze, dusk * (.00036 + .0007 * lp), .00065 * sodium);
     this.fog.mist = this.mist + smog * .45;
     this.fog.mistHeight = THREE.MathUtils.lerp(this.mistHeight, 110, smog * .65);
+    // The low layer separates successive blocks before distance fog takes
+    // over in the hills. Fade it out where weather already supplies one.
+    const boundary = lowSun * (.35 + .65 * lp) * (1 - this.smoke) * (1 - Math.min(1, this.mist));
+    if (boundary > 0) {
+      this.fog.mist += .32 * boundary;
+      this.fog.mistHeight = THREE.MathUtils.lerp(this.fog.mistHeight, 145, boundary);
+    }
     // A shallow marine layer softens distant low shoreline before the tops of
     // the hills behind it. Exclude weather that already supplies its own fog.
     const marine = this.coastalAir ? THREE.MathUtils.smoothstep(elev, -2, 2) *
@@ -702,6 +726,7 @@ export class Environment {
     this.fog.pack();
     this.aerial.aerialSunDirection.value.copy(this.sunDir);
     this.aerial.aerialSunTint.value.copy(this.sunColor).multiplyScalar(daylight * clear * (.5 + smog * .5));
+    addScaled(this.aerial.aerialSunTint.value, this.tmp.setRGB(1, .49, .27), boundary * sunset * (.45 + clear));
     if (marine > 0) this.aerial.aerialSunTint.value.multiplyScalar(1 + .65 * marine);
 
     // ---- sky dome uniforms
@@ -735,17 +760,25 @@ export class Environment {
     atmo.uGlassSun.value.copy(this.lightDir);
     atmo.uFill.value.copy(this.hemi.color).multiplyScalar(this.hemi.intensity);
     this.scene.background = null;
-    this.refreshEnv(daylight);
+    this.refreshEnv(daylight, exactLight);
   }
 
   /** Re-bake the image-based lighting when the sky has changed enough. */
-  private refreshEnv(day: number) {
+  private refreshEnv(day: number, exactLight: boolean) {
     if (!this.pmrem || !this.envScene || !this.renderer) return;
     const now = performance.now();
     const key = `${Math.round(this.hour * 5)}|${Math.round(this.dayOfYear / 8)}|${Math.round(this.overcast * 12)}|${Math.round(this.smoke * 8)}|${Math.round(this.whiteout * 6)}|${Math.round(this.storm * 6)}|${Math.round(this.snowCover * 5)}|${Math.round(this.smog * 16)}|${Math.round(this.lightPollution * 12)}`;
-    if (key === this.envKey || now - this.envT < 1200) return;
-    this.envKey = key;
-    this.envT = now;
+    // The slider may move faster than we can bake reflections. A photo and
+    // the first frame back in play must never inherit the last preview's sky.
+    // Even two times in the same 12-minute bucket can straddle sunset. The
+    // exact comparison includes the actual sky colours (e.g. heat haze).
+    if (!exactLight && key === this.envKey) return;
+    if (!exactLight && now - this.envT < 1200) return;
+    const signature = [day, this.snowCover, this.overcast, ...this.sunDir, ...this.sunColor, ...this.zenith, ...this.horizon].join(',');
+    if (this.bakedLight === signature) {
+      this.envKey = key;
+      return;
+    }
     const u = this.envMat!.uniforms;
     (u.uZenith.value as THREE.Color).copy(this.zenith).multiplyScalar(0.62);
     (u.uHorizon.value as THREE.Color).copy(this.horizon).multiplyScalar(0.7);
@@ -758,6 +791,9 @@ export class Environment {
     this.scene.environment = rt.texture;
     this.envRT?.dispose();
     this.envRT = rt;
+    this.envKey = key;
+    this.envT = now;
+    this.bakedLight = signature;
     this.scene.environmentIntensity = 1;
   }
 

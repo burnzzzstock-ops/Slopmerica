@@ -690,12 +690,12 @@ export class WeatherSystem {
 
   /** Draw a paused photo using the existing clouds, rain, fog and grade. The
    * forecast, accumulated snow, lightning schedule and gameplay clock stay live state. */
-  photoLook(kind: 'clear' | 'cloudy' | 'rain' | 'fog' | null, hour: number, camera: THREE.PerspectiveCamera, focus: THREE.Vector3, range: number) {
+  photoLook(kind: 'clear' | 'cloudy' | 'rain' | 'fog' | null, hour: number, camera: THREE.PerspectiveCamera, focus: THREE.Vector3, range: number, exactLight = false) {
     const c = kind ? LOOKS[kind] : this.cur, env = this.ctx.env;
     this.skyLook(c);
     env.hour = hour;
     env.flash = kind ? 0 : this.flash;
-    env.update(0, focus, range, camera.position);
+    env.update(0, focus, range, camera.position, exactLight);
     this.cloudLook(c, 0);
     this.updatePrecip(0, camera, range, c);
     this.gradeLook(c, 0);

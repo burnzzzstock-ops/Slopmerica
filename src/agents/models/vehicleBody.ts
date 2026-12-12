@@ -91,7 +91,9 @@ function addRegularCab(mb: ModelBuilder, cab: CabPlan, beltTop: number, wsB: num
   const roofAt = (z: number) => lerp(cab.y1, cab.y2, clamp((cab.ws1-z)/(cab.ws1-cab.rf1),0,1));
   // roof panel
   const rf = (z: number): V3[] => { const y = roofAt(z), hwz = rHW + 0.012; return [[hwz, y - 0.04, z], [hwz, y, z], [0, y + 0.014, z], [-hwz, y, z], [-hwz, y - 0.04, z]]; };
-  const roofRings = [rf(cab.ws1), rf((cab.ws1 + cab.rf1) / 2), rf(cab.rf1)];
+  // Loft faces wind outwards from rear to front. In reverse, the flat
+  // underside shows through the culled roof and loses the pressed crown.
+  const roofRings = [rf(cab.rf1), rf((cab.ws1 + cab.rf1) / 2), rf(cab.ws1)];
   const roofGeo = loftG(close ? roofRings : [roofRings[0], roofRings[2]], { tint: [[1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1]], closeFirst: true, closeLast: true });
   const fixedRoof = cab.roofColor !== undefined;
   if (fixedRoof) mb.add(roofGeo, cab.roofColor!, ZONE.PANEL, 0); else mb.add(roofGeo, [1, 1, 1], ZONE.PAINT, 1);
@@ -154,11 +156,15 @@ function addRegularCab(mb: ModelBuilder, cab: CabPlan, beltTop: number, wsB: num
     if (!cab.noRear) mb.add(quadG([bHW,deckAt-.065,cab.bl+.055],[-bHW,deckAt-.065,cab.bl+.055],
       [-rHW,cab.y2-.002,cab.rf1+.055],[rHW,cab.y2-.002,cab.rf1+.055]),0x34393c,ZONE.PLASTIC);
   }
-  const ws: [V3, V3, V3, V3] = inset([[-bHW * 0.95, wsB - 0.01, cab.ws0 - 0.02], [bHW * 0.95, wsB - 0.01, cab.ws0 - 0.02], [rHW * 0.96, cab.y1 - 0.045, cab.ws1 + 0.01], [-rHW * 0.96, cab.y1 - 0.045, cab.ws1 + 0.01]], mb.lod === 2 ? 0.03 : 0.05);
+  // At driving and boulevard distances the panes themselves must meet the
+  // pillars. The detailed cab has a separate flange behind the inset glass.
+  const ws: [V3, V3, V3, V3] = mb.detailed ? inset([[-bHW * 0.95, wsB - 0.01, cab.ws0 - 0.02], [bHW * 0.95, wsB - 0.01, cab.ws0 - 0.02], [rHW * 0.96, cab.y1 - 0.045, cab.ws1 + 0.01], [-rHW * 0.96, cab.y1 - 0.045, cab.ws1 + 0.01]], 0.05)
+    : [[-bHW,wsB-.056,cab.ws0],[bHW,wsB-.056,cab.ws0],[rHW,cab.y1-.021,cab.ws1],[-rHW,cab.y1-.021,cab.ws1]];
   // Glass has no paint mix. Its spare alpha marks the near windscreen for the cabin shading.
   mb.add(quadG(...ws), glassColor, ZONE.GLASS, mb.lod === 0 ? 1 : 0);
   if (!cab.noRear) {
-    const bk: [V3, V3, V3, V3] = inset([[bHW * 0.95, deckAt, cab.bl + 0.02], [-bHW * 0.95, deckAt, cab.bl + 0.02], [-rHW * 0.96, cab.y2 - 0.045, cab.rf1 - 0.01], [rHW * 0.96, cab.y2 - 0.045, cab.rf1 - 0.01]], mb.lod === 2 ? 0.03 : 0.05);
+    const bk: [V3, V3, V3, V3] = mb.detailed ? inset([[bHW * 0.95, deckAt, cab.bl + 0.02], [-bHW * 0.95, deckAt, cab.bl + 0.02], [-rHW * 0.96, cab.y2 - 0.045, cab.rf1 - 0.01], [rHW * 0.96, cab.y2 - 0.045, cab.rf1 - 0.01]], 0.05)
+      : [[bHW,deckAt-.056,cab.bl],[-bHW,deckAt-.056,cab.bl],[-rHW,cab.y2-.021,cab.rf1],[rHW,cab.y2-.021,cab.rf1]];
     mb.add(quadG(...bk), glassColor, ZONE.GLASS, 0);
   }
   // wipers and cowl vent

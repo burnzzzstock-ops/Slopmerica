@@ -6,6 +6,7 @@ import { bindLamps, CAR_SHEEN, LAMP_PARS } from '../world/nightLights';
 import { atmo } from '../world/seasons';
 import { buildModelLod, modelDef, vehicleDecalAtlas, vehicleModelList, variantsOf, type ModelDef, type ModelLod } from './models/vehicleModels';
 import { CABIN_GLASS, COMMERCIAL_GLASS, TOURING_FINISH } from './models/vehicleCoachworkShader';
+import { STREET_GLASS, TRAILER_FINISH } from './models/vehicleStreetFinish';
 import type { LampSet, V3 } from './models/vehicleKit';
 import { pickLook, type Look } from './models/vehiclePaint';
 import { WHEEL_GLSL } from './models/vehicleWheel';
@@ -194,6 +195,7 @@ float pixM = length(fwidth(vLocal));
         }
       }
     }
+    ${cabin ? TRAILER_FINISH : ''}
   } else if (zn < 2.0) {                               // 1 glass
     base = tint * vec3(0.8, 0.92, 1.0); vRough = 0.05; vMetal = 0.62; vGloss = 1.0;
   } else if (zn < 3.0) {                               // 2 chrome
@@ -312,7 +314,7 @@ if (zn < 5.0 || (zn > 12.0 && zn < 13.0) || (zn > 15.0 && zn < 16.0)) {
   totalEmissiveRadiance += vPool * vReflect * (uCarSheen.x * vUp + uCarSheen.y * pow(vFres, 3.0) + uCarSheen.z * vSide);
 }`)
       .replace('#include <opaque_fragment>', `
-${cabin ? `if (uCabMode == 2) { ${COMMERCIAL_GLASS} } else if (uCabMode == 1) { ${TOURING_FINISH} } else` : ''}
+${cabin ? `if (uCabMode == 2) { ${COMMERCIAL_GLASS} } else if (uCabMode == 1) { ${TOURING_FINISH} } else { ${STREET_GLASS} }` : `
 if (zn >= 1.0 && zn < 2.0) {
   vec3 viewToEye = normalize(cameraPosition - vVehWorld);
   vec3 paneNormal = normalize(vVehWorldNormal);
@@ -343,13 +345,13 @@ if (zn >= 1.0 && zn < 2.0) {
     outgoingLight += uGlassHor * (1.0 - grazing) * (0.080 - 0.061 * max(seats, dash));
   }
   outgoingLight = mix(outgoingLight, reflected, reflectance);
-}
+}`}
 #include <opaque_fragment>`)
       .replace('#include <lights_fragment_end>', cloudShadowChunk('vVehWorld'));
   };
   // The first ordinary vehicle also links the PC cabin paths. Mode is a
   // per-material uniform, so a truck entering view cannot force a new link.
-  material.customProgramCacheKey = () => cabin ? 'aa-vehicle-cabins-v2' : 'aa-vehicle-unified-v7';
+  material.customProgramCacheKey = () => cabin ? 'aa-vehicle-cabins-v3' : 'aa-vehicle-unified-v7';
   return material;
 }
 

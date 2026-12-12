@@ -34,12 +34,34 @@ const sign = (b: Brand | string) => {
   return hasTile('sign:' + id) ? 'sign:' + id : 'sign:vacant';
 };
 
+/** One baggage-tag promotion per participating shop, mounted on a single clear pane.
+ * Match the mesh's bay snapping and phase. Keep away from the central entrance and the sales card. */
+function shopOffer(g: GenCtx, brand: string, front: Mat, left: number, right: number, z: number) {
+  if (!['slopCannon', 'cannonCoast', 'slop', 'slopLightning'].includes(brand)) return;
+  const count = Math.max(1, Math.round((right - left) * (front.bays ?? 1) / front.tw));
+  const bay = (right - left) / count, w = Math.min(1.08, bay * .32);
+  const center = (right + left) / 2;
+  // Prefer the pane nearest the entrance. The outside edges of hillside lots
+  // may be obscured by the grade where two differently levelled pads meet.
+  let best: number | undefined;
+  for (let i = 0; i < count; ++i) {
+    const isDoorBay = ((i + (front.ph ?? 0)) & 1) === 0;
+    const x = left + (i + (isDoorBay || count === 2 ? .27 : .72)) * bay;
+    const gap = Math.abs(x - center);
+    if (gap >= .62 + w / 2 && (best === undefined || gap < Math.abs(best - center))) best = x;
+  }
+  if (best === undefined) return;
+  const tile = ((front.ph ?? 0) & 2) ? 'lostBaggage' : 'ohioFare';
+  g.mb.decal('+z', best, 1.61 - w * .625, z, w, w * 1.25, S(tile), .014);
+}
+
 /** A store volume at the back of the lot with storefront, parapet band and wall sign. */
 function store(g: GenCtx, x0: number, x1: number, z0: number, z1: number, h: number, o: { brand: Brand; side: Mat; signW: number; bandColor?: number; awning?: number }) {
   const { mb } = g;
   const { brand, side, signW } = o;
   const front = FAC.storefront(g.rng, WHITE, brand);
   mb.box(x0, x1, 0, Math.min(h, 4), z0, z1, { f: front, b: side, l: side, r: side, top: null });
+  shopOffer(g, brand.id, front, x0, x1, z1);
   if (h > 4) mb.box(x0, x1, 4, h, z0, z1, { side, top: null });
   mb.parapet(x0, x1, z0, z1, h, 0.8, side, ROOF.flat());
   // up on the roof: a dish farm, a JESUS SAVES billboard, the owner's helipad
@@ -199,7 +221,9 @@ function shop(g: GenCtx, b: Brand) {
     g.shopDoor = { x, z: z1 };
     const concrete = M('concretePad', 1.4, 2, 0xd8d1c5);
     mb.flat(x - .69, x + .69, z1 + .02, D / 2, .108, concrete);
-    mb.decal('+z', x, .10, z1, 1.10, 2.20, S('doorGlass'), .035);
+    mb.box(x - .55, x + .55, .10, 2.30, z1, z1 + .085, {
+      f: S('storeEntry'), side: S('metal', 0x59605e), b: null,
+    });
   }
   if (dollar && W - bw >= 3.5 && rng.chance(0.6)) {
     // pallets of stock blocking the fire exit
@@ -244,6 +268,7 @@ function strip(g: GenCtx) {
     const vacant = tenants[i] === 'vacant';
     const front = vacant ? M('rollup', 8, 4, 0xc6c4be, { bays: 2, floors: 1 }) : FAC.storefront(rng, WHITE, brandById(tenants[i]));
     mb.poly([[a, 0, bz1], [c, 0, bz1], [c, 4, bz1], [a, 4, bz1]], front);
+    shopOffer(g, tenants[i], front, a, c, bz1);
     mb.poly([[a, 4, bz1], [c, 4, bz1], [c, h, bz1], [a, h, bz1]], wall);
     if (vacant) mb.decal('+z', (a + c) / 2, 1.6, bz1, 2.2, 0.8, S('forLease'));
     // divider pilaster

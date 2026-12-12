@@ -34,7 +34,7 @@ function bigBox(g: GenCtx, b: Brand) {
   lotPad(g, mats.asphalt());
   if (W < 16 || D < 16) {
     // cramped infill version: store up front, parking on the roof (lol)
-    store(g, -W / 2 + 0.6, W / 2 - 0.6, -D / 2 + 0.6, D / 2 - 2, 8, { front: FAC.storefront(rng, WHITE, b), side: WALL.tiltup(), band: hexNum(b.colors[0]), sign: sign(b), signW: W - 2 });
+    store(g, -W / 2 + 0.6, W / 2 - 0.6, -D / 2 + 0.6, D / 2 - 2, 8, { brand: b, side: WALL.tiltup(), signW: W - 2 });
     for (let i = 0; i < 3; i++) car(g, -W / 2 + 2 + i * 2.6, -1, 0);
     g.label = `${b.name} Express`;
     return;

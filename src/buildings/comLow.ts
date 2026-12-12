@@ -4,7 +4,7 @@
 import { decorate } from './satire';
 import { brandById, brandsFor, BRANDS, Brand, Archetype } from '../art/brands';
 import { hasTile } from '../art';
-import { M, S, Mat, rgb, WHITE, RGB, WallGaps } from './mesh';
+import { M, S, Mat, rgb, WHITE, WallGaps } from './mesh';
 import {
   GenCtx, lotPad, parkingLot, car, liveSpot, withoutGeometry, tree, shrub, poleSign, wallSign, sideSign, canopy, pumpIsland, dumpster, iceBox, propaneCage,
   vending, flagpole, tubeMan, backBillboard, picnicTable, smoker, lampPost, patch, mats, monumentSign, hvac, fence,
@@ -35,33 +35,28 @@ const sign = (b: Brand | string) => {
 };
 
 /** A store volume at the back of the lot with storefront, parapet band and wall sign. */
-function store(g: GenCtx, x0: number, x1: number, z0: number, z1: number, h: number, o: { front?: Mat; side?: Mat; band?: RGB | number | null; sign?: string; signW?: number; roof?: Mat; awning?: RGB | number }) {
+function store(g: GenCtx, x0: number, x1: number, z0: number, z1: number, h: number, o: { brand: Brand; side: Mat; signW: number; bandColor?: number; awning?: number }) {
   const { mb } = g;
-  const side = o.side ?? WALL.stucco();
-  const front = o.front ?? FAC.storefront(g.rng);
+  const { brand, side, signW } = o;
+  const front = FAC.storefront(g.rng, WHITE, brand);
   mb.box(x0, x1, 0, Math.min(h, 4), z0, z1, { f: front, b: side, l: side, r: side, top: null });
   if (h > 4) mb.box(x0, x1, 4, h, z0, z1, { side, top: null });
-  mb.parapet(x0, x1, z0, z1, h, 0.8, side, o.roof ?? ROOF.flat());
+  mb.parapet(x0, x1, z0, z1, h, 0.8, side, ROOF.flat());
   // up on the roof: a dish farm, a JESUS SAVES billboard, the owner's helipad
   if (x1 - x0 > 7 && z1 - z0 > 6 && g.rng.chance(0.4)) {
     mb.push().translate(0, h + 0.02, 0);
     decorate(g, 'roof', { x0: x0 + 1, x1: x1 - 1, z0: z0 + 1, z1: z1 - 1.5 }, 1);
     mb.pop();
   }
-  if (o.band !== null && o.band !== undefined) {
-    const bm = M('plain', 2, 2, o.band, { ao: false });
-    mb.box(x0 - 0.15, x1 + 0.15, h - 0.2, h + 0.9, z1, z1 + 0.25, { side: bm, top: bm, b: null });
-  }
+  const band = M('plain', 2, 2, o.bandColor ?? hexNum(brand.colors[0]), { ao: false });
+  mb.box(x0 - 0.15, x1 + 0.15, h - 0.2, h + 0.9, z1, z1 + 0.25, { side: band, top: band, b: null });
   if (o.awning !== undefined) {
     // (graphics: the shared awning helper, striped, with a valance and closed ends)
     mb.awning(x0, x1, z1, 3.1, 1.4, M('metal', 2, 2, o.awning, { ao: false }), M('metal', 2, 2, 0xf0ece2, { ao: false }));
   }
   // graphics (item 3): the side and back walls were one plain plane each: a plinth, pilasters, and over 6 m a belt course
   mb.articulate(x0, x1, z0, z1, h, side, { sides: ['-z', '-x', '+x'], bay: 5.5 });
-  if (o.sign) {
-    const sw = o.signW ?? Math.min(x1 - x0 - 1, 9);
-    wallSign(g, (x0 + x1) / 2, h - 0.05 + (o.band !== null && o.band !== undefined ? 0 : -1.2), z1 + 0.25, sw, o.sign, sw / 4.6);
-  }
+  wallSign(g, (x0 + x1) / 2, h - 0.05, z1 + 0.25, signW, sign(brand), signW / 4.6);
 }
 
 // ------------------------------------------------------------------ gas
@@ -74,7 +69,7 @@ function gas(g: GenCtx, b: Brand) {
   const sz0 = -D / 2 + 1.2, sz1 = sz0 + sd;
   const sx = small ? -W / 2 + sw / 2 + 1 : (rng.float() - 0.5) * (W - sw - 3);
   const side = dump ? WALL.cinder(0xd8d0c0) : WALL.stucco(rgb(0xf0ece4));
-  store(g, sx - sw / 2, sx + sw / 2, sz0, sz1, 4.4, { side, band: hexNum(b.colors[0]), sign: sign(b), signW: Math.min(sw - 1, 8) });
+  store(g, sx - sw / 2, sx + sw / 2, sz0, sz1, 4.4, { brand: b, side, signW: Math.min(sw - 1, 8) });
   // canopy + pumps
   const cz1 = D / 2 - (small ? 0.8 : 2.5), cz0 = Math.max(sz1 + 2.5, cz1 - (small ? 5 : 10));
   const cx0 = -W / 2 + (small ? 1 : 2), cx1 = W / 2 - (small ? 1 : 2);
@@ -187,7 +182,7 @@ function shop(g: GenCtx, b: Brand) {
   const awned = smoke || rng.chance(0.3);
   // graphics (item 3): most shops with a glass front get an awning over it; chosen from the lot's own numbers so no rng draw moves
   const awnedToo = !dollar && (Math.round(x * 7 + bw * 13 + bd * 3) & 3) !== 0;
-  store(g, x - bw / 2, x + bw / 2, z0, z1, dollar ? 5.2 : 4.4, { front: FAC.storefront(rng, WHITE, b), side, band: dollar ? 0x111111 : hexNum(b.colors[0]), sign: sign(b), signW: Math.min(bw - 0.8, dollar ? 12 : 7), awning: awned || awnedToo ? hexNum(b.colors[0]) : undefined });
+  store(g, x - bw / 2, x + bw / 2, z0, z1, dollar ? 5.2 : 4.4, { brand: b, side, bandColor: dollar ? 0x111111 : undefined, signW: Math.min(bw - 0.8, dollar ? 12 : 7), awning: awned || awnedToo ? hexNum(b.colors[0]) : undefined });
   if (smoke) {
     for (let i = 0; i < 2; i++) g.em.push({ kind: 'cigarette', pos: [x - bw / 2 + 1 + i * 1.3, 1.6, z1 + 1] });
     g.em.push({ kind: 'smoke', pos: [x + bw / 2 - 1, 1.7, z1 + 1.2] });

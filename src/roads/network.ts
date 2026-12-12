@@ -106,6 +106,11 @@ export function segMiddle(seg: RSeg): { x: number; z: number } {
 }
 
 export class RoadNetwork {
+  /** The starter access road is built before the player takes control. */
+  get hasPlayerStreet(): boolean {
+    for (const seg of this.segs.values()) if (seg.name !== 'Old County Road') return true;
+    return false;
+  }
   nodes = new Map<number, RNode>();
   segs = new Map<number, RSeg>();
   events = new Emitter<Events>();

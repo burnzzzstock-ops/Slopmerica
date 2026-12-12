@@ -45,7 +45,10 @@ const screen = (pts) => page.evaluate((pts) => {
   const g = window.__game, rc = g.renderer.domElement.getBoundingClientRect();
   return pts.map(([x, z]) => { const p = new (g.camera.position.constructor)(x, g.terrain.h(x, z), z).project(g.camera); return { x: rc.left + ((p.x + 1) / 2) * rc.width, y: rc.top + ((1 - p.y) / 2) * rc.height }; });
 }, pts);
-const net = () => page.evaluate(() => { const g = window.__game; return { segs: g.net.segs.size, nodes: g.net.nodes.size, money: Math.round(g.sim.money), undo: g.undoLabel }; });
+const net = () => page.evaluate(() => {
+  const g = window.__game;
+  return { segs: g.net.segs.size, nodes: g.net.nodes.size, money: Math.round(g.sim.money), trees: g.trees.alive, week: Math.round(g.sim.forecastWeek().net), undo: g.undoLabel };
+});
 
 // ---- the panel: ▦ Grid and the block sizes
 await page.click('button.tbtn[data-t="roads"]');
@@ -104,6 +107,10 @@ const grid = await page.evaluate(({ A, S }) => {
 }, { A, S });
 console.log(JSON.stringify({ before, after, grid }));
 const spent = before.money - after.money;
+const cleared = before.trees - after.trees;
+const measuredTrees = cleared === 0 ? 'No trees cleared' : `${cleared.toLocaleString()} tree${cleared === 1 ? '' : 's'} cleared`;
+const measuredBalance = `${after.week < 0 ? '−' : ''}$${Math.abs(after.week).toLocaleString()}/wk`;
+check('the first grid reports the actual cost, trees cleared and weekly balance together', grid.toast.includes(`$${spent.toLocaleString()}`) && grid.toast.includes(measuredTrees) && grid.toast.includes(measuredBalance), grid.toast);
 check(`the third click builds it: ${after.segs - before.segs} more road pieces, $${spent.toLocaleString()} spent (the preview said $${pre.preview.cost.toLocaleString()})`, after.segs - before.segs >= 17 && spent > 0 && Math.abs(spent - pre.preview.cost) <= Math.max(200, pre.preview.cost * 0.1), { before, after, pre });
 check(`it's real junctions: ${grid.deg[4] ?? 0} crossroads, ${grid.deg[3] ?? 0} T's, ${grid.deg[2] ?? 0} corners`, grid.deg[4] === 2 && grid.deg[3] === 6 && grid.deg[2] === 4, grid.deg);
 check(`every street runs square (${grid.square}/${grid.all})`, grid.all >= 17 && grid.square === grid.all, grid);
@@ -112,6 +119,7 @@ check(`one undo entry for the whole grid (${after.undo})`, /Two-Lane Road grid/.
 await page.evaluate(() => window.__game.undo());
 await settle();
 const undone = await net();
+check('undoing a first grid restores the trees and the weekly balance', undone.trees === before.trees && undone.week === before.week, { before, undone });
 check(`Undo takes the whole grid back and refunds it (${undone.segs} pieces, $${undone.money.toLocaleString()})`, undone.segs === before.segs && undone.nodes === before.nodes && Math.abs(undone.money - before.money) <= 2, { before, undone });
 
 // ---- starting on a road: the grid runs along it, keeps it, and Undo leaves it

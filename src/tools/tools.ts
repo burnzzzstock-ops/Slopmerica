@@ -12,6 +12,7 @@ import { PlacementGhost } from './placementGhost';
 import { LANDMARK_COST, LANDMARKS, type Game } from '../game';
 import { EXT, type ExtTool } from '../ext/registry';
 import { crumb } from '../ui/bugreport';
+import { usd } from '../sim/sim';
 import type { Bld } from '../sim/buildings';
 import { GradeOverlay, MAX_GRADE } from './gradeOverlay';
 import { buildGrid, GRID_BLOCKS, gridShape, gridSpacing, planGrid, type GridBlock, type GridLineState, type GridShape } from './gridRoads';
@@ -24,6 +25,12 @@ export interface ToolTip {
   bad?: boolean;
   /** a success to confirm (drawn green) */
   good?: boolean;
+}
+
+interface RoadBuildStart {
+  first: boolean;
+  trees: number;
+  weekly: number | null;
 }
 
 const BRUSH_SEGS = 72;
@@ -538,7 +545,7 @@ export class Tools implements PointerHandlers {
       return;
     }
     const sim = this.game.sim;
-    const weekBefore = sim.money === Infinity ? null : sim.forecastWeek().net;
+    const before = this.beforeRoadBuild();
     this.game.trees.recordCuts();
     const segs = net.build(this.start, end, curve, this.roadType);
     const trees = this.game.trees.takeCuts();
@@ -549,12 +556,7 @@ export class Tools implements PointerHandlers {
       this.game.onRoadBuilt(segs, plan);
       this.game.pushUndo({ kind: 'build', segIds: segs.map((x) => x.id), refund: plan.cost - plan.grant, label: ROAD_TYPES[this.roadType].name, trees });
       crumb(`built ${ROAD_TYPES[this.roadType].name} ${Math.round(plan.length)} m ($${plan.cost - plan.grant})`);
-      // the Ponzi's turn: this road tipped the weekly balance into the red
-      const weekAfter = weekBefore === null ? null : sim.forecastWeek().net;
-      if (weekBefore !== null && weekAfter !== null && weekBefore >= 0 && weekAfter < 0) {
-        sim.alert('warn', `🛣️ A new road put the weekly budget in the red (${Math.round(weekAfter)}/wk)`);
-        this.game.toast(`That road put the weekly budget in the red: +$${Math.round(weekBefore).toLocaleString()} → −$${Math.abs(Math.round(weekAfter)).toLocaleString()}/wk. New buildings' fees cover it while the town grows; they stop when growth stops, and the upkeep doesn't.`, true);
-      }
+      this.reportRoadBuild(before, plan.cost - plan.grant);
       // continue drawing from the end like Skylines
       const last = segs[segs.length - 1];
       const endNode = net.nodes.get(last.b)!;
@@ -565,6 +567,32 @@ export class Tools implements PointerHandlers {
       this.control = null;
       this.chained = true;
     }
+  }
+
+  private beforeRoadBuild(): RoadBuildStart {
+    const { net, sim, trees } = this.game;
+    return { first: !net.hasPlayerStreet, trees: trees.alive, weekly: sim.money === Infinity ? null : sim.forecastWeek().net };
+  }
+
+  private reportRoadBuild(before: RoadBuildStart, cost: number, gridSummary = '', partial = false) {
+    const { sim, trees } = this.game;
+    const after = before.weekly === null ? null : sim.forecastWeek().net;
+    const deficit = before.weekly !== null && after !== null && before.weekly >= 0 && after < 0;
+    const lines = gridSummary ? [gridSummary] : [];
+    if (before.first) {
+      if (!gridSummary) lines.push(after === null ? 'First road built with unlimited funds.' : `First road built. ${usd(cost)} spent.`);
+      const lost = before.trees - trees.alive;
+      lines.push(lost === 0 ? 'No trees cleared.' : `${lost.toLocaleString()} tree${lost === 1 ? '' : 's'} cleared.`);
+    }
+    if (before.weekly !== null && after !== null) {
+      const balance = `${usd(before.weekly)} → ${usd(after)}/wk`;
+      if (deficit) {
+        const subject = gridSummary ? 'street grid' : 'road';
+        sim.alert('warn', `🛣️ A new ${subject} put the weekly budget in the red (${Math.round(after)}/wk)`);
+        lines.push(`This ${subject} put the weekly budget in the red (${balance}). Upkeep continues when growth stops.`);
+      } else if (before.first) lines.push(`Weekly balance ${balance}.`);
+    }
+    if (lines.length) this.game.toast(lines.join(' '), partial || deficit);
   }
 
   private upgradeAt(p: THREE.Vector3, wholeStreet: boolean) {
@@ -663,8 +691,8 @@ export class Tools implements PointerHandlers {
   private gridBuild(c: V2) {
     const shape = this.gridShapeTo(c);
     if (!shape) return;
-    const type = this.roadType, name = ROAD_TYPES[type].name, sim = this.game.sim;
-    const weekBefore = sim.money === Infinity ? null : sim.forecastWeek().net;
+    const type = this.roadType, name = ROAD_TYPES[type].name;
+    const before = this.beforeRoadBuild();
     const r = buildGrid(this.game, shape, type);
     const skipped = [...r.skipped].map(([why, n]) => `${n} left out: ${why}`).join(' · ');
     if (!r.built) {
@@ -680,17 +708,12 @@ export class Tools implements PointerHandlers {
     mid.y = this.game.terrain.h(mid.x, mid.z);
     if (r.grant > 0) this.game.floatText(`+$${r.grant.toLocaleString()} Federal Slop Grant`, mid, '#9dff3c');
     const bits = [
-      `${r.built} street${r.built === 1 ? '' : 's'}, ${Math.round(r.length).toLocaleString()} m, $${net$.toLocaleString()}`,
+      `${r.built} street${r.built === 1 ? '' : 's'}, ${Math.round(r.length).toLocaleString()} m, ${before.weekly === null ? 'unlimited funds' : usd(net$)}`,
       r.have ? `${r.have} already there` : '',
       r.razed ? `${r.razed} building${r.razed === 1 ? '' : 's'} bulldozed` : '',
       skipped,
     ].filter(Boolean);
-    this.game.toast(`Built a ${shape.nu}×${shape.nv}-block grid: ${bits.join(' · ')}`, !!skipped);
-    const weekAfter = weekBefore === null ? null : sim.forecastWeek().net;
-    if (weekBefore !== null && weekAfter !== null && weekBefore >= 0 && weekAfter < 0) {
-      sim.alert('warn', `🛣️ A new street grid put the weekly budget in the red (${Math.round(weekAfter)}/wk)`);
-      this.game.toast(`That grid put the weekly budget in the red: +$${Math.round(weekBefore).toLocaleString()} → −$${Math.abs(Math.round(weekAfter)).toLocaleString()}/wk. Zone it so new buildings' fees cover the upkeep.`, true);
-    }
+    this.reportRoadBuild(before, net$, `Built a ${shape.nu}×${shape.nv}-block grid: ${bits.join(' · ')}.`, !!skipped);
     this.grid = { a: null, align: [], b: null, c: null, startedThisTouch: false };
     this.gridCache = null;
     this.pendingCost = null;

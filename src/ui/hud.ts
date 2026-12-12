@@ -917,7 +917,7 @@ export class Hud implements UiSink {
   firstSteps(): { n: number; of: number; text: string; act?: string; label?: string } | null {
     const g = this.game, s = g.sim;
     if (this.firstStepsDone) return null;
-    const own = [...g.net.segs.values()].some((q) => q.name !== 'Old County Road');
+    const own = g.net.hasPlayerStreet;
     let res = false, jobs = false;
     for (const c of g.zones.cells.values()) {
       if (!c.zone) continue;

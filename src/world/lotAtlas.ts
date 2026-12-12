@@ -5,7 +5,10 @@ import { mulberry32 } from '../core/rng';
 
 type Brush = CanvasRenderingContext2D;
 export const ATLAS_SIZE = 1024;
+export const ATLAS_HEIGHT = 1536;
 export const WIRE = [0, 512, 512, 256] as const;
+export const SALVAGE = [0, 1024, 512, 176] as const;
+export const ARRIVALS = [0, 1200, 1024, 336] as const;
 
 function print(ctx: Brush, index: number) {
   const [paper, ink, accent, label, title, tagline] = [
@@ -147,13 +150,60 @@ function tuft(ctx: Brush, kind: number) {
   ctx.restore();
 }
 
+// The two liveries sit below the weeds. Scuffs follow gravity under the lip
+// and collect against the bottom weld. Leave clean bays for the steel ribs.
+function containers(c: Brush) {
+  for (const baggage of [false, true]) {
+    const r = mulberry32(baggage ? 541 : 879);
+    c.save();
+    const [x, y, w, h] = baggage ? ARRIVALS : SALVAGE;
+    c.translate(x, y); c.scale(w/512, h/176);
+    c.beginPath(); c.rect(0, 0, 512, 176); c.clip();
+    c.fillStyle = baggage ? '#2d6972' : '#a85932'; c.fillRect(0, 0, 512, 176);
+    const grime = c.createLinearGradient(0, 0, 0, 176);
+    grime.addColorStop(0, '#120d0bce'); grime.addColorStop(.14, '#1f141512');
+    grime.addColorStop(.54, '#eee8d809'); grime.addColorStop(1, '#20120fbb');
+    c.fillStyle = grime; c.fillRect(0, 0, 512, 176);
+    for (const x of [29, 124, 388, 483]) {
+      const g = c.createLinearGradient(x-18, 0, x+18, 0);
+      g.addColorStop(0, '#180d0800'); g.addColorStop(.5, '#150d09a8'); g.addColorStop(1, '#180d0800');
+      c.fillStyle = g; c.fillRect(x-18, 0, 36, 176);
+    }
+    for (let i = 0; i < 430; i++) {
+      c.fillStyle = i % 3 ? '#241c1330' : '#d8c9a81c';
+      c.fillRect(512*r(), 14*r(), 1+r()*5, 140*r()**3);
+    }
+    // Adhesive reflective tape, stamped equipment number and operator badge.
+    for (const x of [44, 402]) {
+      c.fillStyle = '#e3dcc6'; c.fillRect(x, 132, 65, 8);
+      c.fillStyle = '#b7321c'; c.fillRect(x, 132, 32, 8);
+      c.fillStyle = '#eee8d7'; c.font = '900 15px monospace';
+      c.fillText(baggage ? 'SC-08' : 'YD-14', x, 41);
+    }
+    c.fillStyle = baggage ? '#f5d057' : '#e6e1d0'; c.fillRect(148, 44, 216, 86);
+    c.strokeStyle = c.fillStyle = baggage ? '#14242b' : '#51241d';
+    c.lineWidth = 2; c.strokeRect(153, 49, 206, 76);
+    c.textAlign = 'center'; c.font = '900 18px Arial Black, Arial';
+    c.fillText(baggage ? 'SLOP CANNON' : 'COUNTY SALVAGE', 256, 74);
+    c.font = '900 29px Arial Black, Arial';
+    c.fillText(baggage ? 'BAGGAGE CLAIM' : 'WOOD ONLY', 256, 109, 191);
+    for (let i = 0; i < 790; i++) {
+      const x = 512*r(), y = i%2 ? 176*r() : 170-40*r()**2;
+      c.fillStyle = x > 150 && x < 360 && y > 48 && y < 126 ? '#52402c3b' : i%3 ? '#4c2c1eb5' : '#d1c8aa75';
+      c.fillRect(x, y, .8+r()**4*13, .6+1.9*r());
+    }
+    c.restore();
+  }
+}
+
 export function makeLotAtlas() {
   const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = ATLAS_SIZE;
+  canvas.width = ATLAS_SIZE; canvas.height = ATLAS_HEIGHT;
   const ctx = canvas.getContext('2d')!;
   wire(ctx);
   midwayNotices(ctx);
   for (let i = 0; i < 4; i++) { print(ctx, i); tuft(ctx, i); }
+  containers(ctx);
   const atlas = new THREE.CanvasTexture(canvas);
   atlas.colorSpace = THREE.SRGBColorSpace;
   atlas.anisotropy = 4;

@@ -52,7 +52,37 @@ try {
     g.zones.setOverlay(false); refresh(400); const distant = lots.group.visible;
     g.requestQuality('low'); refresh(); const low = lots.group.visible;
     g.requestQuality('high'); refresh(); const high = lots.group.visible;
-    return { clearance, buried, initial, stable, occupied, restored, overlay, distant, low, high,
+    // Commercial frontage by the bait shop. Capture the support beams,
+    // then temporarily occupy just the yard while the game is paused.
+    const plot = g.zones.cells.get(3817512);
+    focus.set(plot.x, plot.y, plot.z);
+    for (let i = 0; i < 12; i++) { terrain.flush(); terrain.updateLOD(focus); }
+    refresh();
+    // A new end cell may take over when this one fills. Check the actual
+    // footprint on this plot, not the total number of yards in town.
+    const supports = () => {
+      let skids = 0, clearanceAtSkids = -Infinity;
+      for (let i = 0; i < lots.fixtures.count; i++) {
+        const m = lots.fixtures.instanceMatrix.array.subarray(i * 16, i * 16 + 16);
+        if (Math.hypot(m[12] - plot.x, m[14] - plot.z) > 2 || Math.abs(m[5] - .31) > .001) continue;
+        skids++;
+        for (const u of [-.5, -.25, 0, .25, .5]) {
+          const grade = terrain.renderedHeight(m[12] + u*m[0], m[14] + u*m[2]);
+          clearanceAtSkids = Math.max(clearanceAtSkids, m[13] + u*m[1] - m[5]/2 - grade);
+        }
+      }
+      return { skids, clearanceAtSkids };
+    };
+    const contact = supports();
+    let during;
+    const previous = plot.bld;
+    try {
+      plot.bld = 1; refresh(); during = supports().skids;
+    } finally {
+      plot.bld = previous; refresh();
+    }
+    const yard = { ...contact, during, after: supports().skids };
+    return { clearance, buried, initial, stable, occupied, restored, overlay, distant, low, high, yard,
       draws: lots.group.children.length, gl: g.renderer.getContext().getError(),
       unchanged: JSON.stringify(before) === JSON.stringify(window.__dbg.fingerprint()) };
   });
@@ -65,6 +95,10 @@ try {
   assert.ok(result.stable && result.unchanged && result.high);
   assert.ok(!result.overlay && !result.distant && !result.low);
   assert.equal(result.draws, 2);
+  assert.equal(result.yard.skids, 2);
+  assert.ok(result.yard.clearanceAtSkids <= 0);
+  assert.equal(result.yard.during, 0);
+  assert.equal(result.yard.after, 2);
   assert.equal(result.gl, 0);
 } finally {
   await browser.close();

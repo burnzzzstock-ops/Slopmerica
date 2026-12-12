@@ -37,7 +37,7 @@ interface SignalPlacement extends Placement {
 
 interface TextPanel extends Placement {
   text: string;
-  kind: 'street' | 'speed' | 'road' | 'arrow';
+  kind: 'street' | 'speed' | 'road' | 'arrow' | 'stop' | 'sticker';
   w: number;
   h: number;
   horizontal?: boolean;
@@ -63,6 +63,71 @@ const yawAt = (f: Frame) => Math.atan2(f.t.x, f.t.z);
 const sideAt = (f: Frame) => ({ x: -f.t.z, z: f.t.x });
 const signalY = 5.64;
 const lenses = [signalY + .39, signalY, signalY - .39];
+// The approach is local -Z. These offsets put lettering on the traffic side
+// of the metal, and souvenir stickers between the post and the outside edge.
+const plateOffset = .043, plateDepth = .014, bladeDepth = .086;
+const stopWidth = .78;
+
+/** Work in millimetres so the letterforms, border and bolts survive the very
+ * different aspect ratios of a street blade and a speed limit plate. */
+function paintPlate(ctx: CanvasRenderingContext2D, p: TextPanel, cellW: number, cellH: number) {
+  const w = p.w * 1000, h = p.h * 1000;
+  ctx.scale(cellW / w, cellH / h);
+  const paper = '#ecece2', ink = '#181c21';
+  const words = (s: string, y: number, size: number, max: number, color: string) => {
+    ctx.font = `bold ${size}px Arial, sans-serif`;
+    ctx.fillStyle = color;
+    ctx.fillText(s, w / 2, y, max);
+  };
+  const bolt = (x: number, y: number) => {
+    for (const [offset, r, color] of [[4, 13, '#303433'], [0, 12, '#c6c9bd'], [1, 7, '#676d6a']] as const) {
+      ctx.fillStyle = color;
+      ctx.beginPath(); ctx.arc(x, y + offset, r, 0, 2 * Math.PI); ctx.fill();
+    }
+    ctx.fillStyle = paper; ctx.fillRect(x - 6, y - 6, 12, 4);
+  };
+  const outline = (inset: number) => {
+    ctx.beginPath();
+    if (p.kind === 'stop') {
+      const r = (w / 2 - inset) / Math.cos(Math.PI / 8);
+      for (let i = 0; i < 8; i++) {
+        const a = (i + .5) * Math.PI / 4;
+        ctx.lineTo(w / 2 + r * Math.cos(a), h / 2 + r * Math.sin(a));
+      }
+      ctx.closePath();
+    } else ctx.roundRect(inset, inset, w - 2 * inset, h - 2 * inset, 22);
+  };
+  if (p.kind === 'sticker') {
+    ctx.translate(w / 2, h / 2); ctx.rotate(-.092); ctx.translate(-w / 2, -h / 2);
+    ctx.fillStyle = '#eee6cd'; ctx.fillRect(8, 12, w - 16, h - 24);
+    ctx.fillStyle = '#962e1a'; ctx.fillRect(11, 15, w - 22, 26);
+    words('SLOP CANNON', 29, 19, w - 32, paper);
+    words('HONK', 67, 53, w - 34, ink);
+    words('IF I LANDED', 99, 21, w - 34, ink);
+    return;
+  }
+  const speed = p.kind === 'speed';
+  const fill = ctx.createLinearGradient(0, 0, .17 * w, h);
+  fill.addColorStop(0, speed ? '#faf9ef' : p.kind === 'stop' ? '#cd2d22' : '#216548');
+  fill.addColorStop(1, speed ? '#cecec4' : p.kind === 'stop' ? '#9c1614' : '#0b422e');
+  outline(4); ctx.fillStyle = fill; ctx.fill();
+  outline(speed ? 23 : 21);
+  ctx.lineWidth = p.kind === 'stop' ? 24 : 14;
+  ctx.strokeStyle = speed ? ink : paper;
+  ctx.stroke();
+  if (p.kind === 'street') {
+    words(p.text.toUpperCase(), 191, 241, w - 220, paper);
+    for (const x of [61, w - 61]) bolt(x, h / 2);
+  } else if (speed) {
+    words('SPEED', 161, 155, 438, ink);
+    words('LIMIT', 304, 155, 381, ink);
+    words(p.text, 578, 435, 432, ink);
+    for (const y of [56, h - 56]) bolt(w / 2, y);
+  } else {
+    words('STOP', 407, 317, 676, paper);
+    for (const y of [113, h - 113]) bolt(w / 2, y);
+  }
+}
 
 /** One two-sided light box. Each face has its own half of the atlas so the
  * message reads correctly both from the bus and from the sidewalk. */
@@ -146,6 +211,35 @@ const hash01 = (a: number, b: number) => {
   return (h >>> 0) / 0xffffffff;
 };
 
+/** Scuffs in the zinc finish stay on the stock, including the thin edges.
+ * The reflective faces and stickers are applied over it in the text pass. */
+function plateFinish() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  const data = ctx.createImageData(256, 256);
+  for (let y = 0; y < 256; y++) {
+    const grain = hash01(36, y) * 10;
+    for (let x = 0; x < 256; x++) {
+      const i = (y * 256 + x) * 4;
+      const metal = 201 + grain + hash01(x, y) * 26 + hash01(x >> 2, y >> 2) * 9;
+      data.data[i] = data.data[i+1] = data.data[i+2] = metal;
+      data.data[i+3] = 255;
+    }
+  }
+  ctx.putImageData(data, 0, 0);
+  ctx.lineWidth = .6;
+  for (let i = 0; i < 120; i++) {
+    const x = hash01(i, 40) * 256, y = hash01(i, 41) * 256;
+    ctx.strokeStyle = i % 3 ? '#424a502e' : '#ffffff91';
+    ctx.beginPath(); ctx.moveTo(x, y);
+    ctx.lineTo(x + 2 + hash01(i, 42) ** 4 * 29, y - hash01(i, 43) * 6); ctx.stroke();
+  }
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  return map;
+}
+
 function mergeSimple(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
   const parts = geos.map((g) => (g.index ? g.toNonIndexed() : g));
   let n = 0;
@@ -195,7 +289,7 @@ export class StreetDetails {
   private readonly wood = new THREE.MeshStandardMaterial({ color: 0x594534, roughness: 0.96 });
   private readonly white = new THREE.MeshStandardMaterial({ color: 0xe8e6db, roughness: 0.84 });
   private readonly signalDark = new THREE.MeshStandardMaterial({ color: 0x272b28, roughness: 0.68, metalness: 0.15 });
-  private readonly red = new THREE.MeshStandardMaterial({ color: 0xa92821, roughness: 0.78 });
+  private readonly plateMetal = new THREE.MeshStandardMaterial({ color: 0xcfd6d3, map: withVisualRandom(plateFinish), roughness: .47, metalness: .35 });
   private readonly yellow = new THREE.MeshStandardMaterial({ color: 0xd5961b, roughness: 0.72 });
   private readonly asphaltDark = new THREE.MeshBasicMaterial({ color: 0x171719, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5 });
   // The controller supplies instanceColor. The lens geometry has no vertex
@@ -210,8 +304,10 @@ export class StreetDetails {
   private readonly reflectorGeo = new THREE.BoxGeometry(0.18, 0.18, 0.08);
   private readonly crosswalkGeo = new THREE.BoxGeometry(1, 0.025, 0.34);
   private readonly stainGeo = new THREE.CircleGeometry(1, 10).rotateX(-Math.PI / 2);
-  private readonly signPostGeo = new THREE.CylinderGeometry(0.045, 0.055, 2.3, 5).translate(0, 1.15, 0);
-  private readonly stopSignGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.055, 8).rotateX(Math.PI / 2).translate(0, 2.35, 0);
+  private readonly signPostGeo = new THREE.CylinderGeometry(.039, .042, 2.42, 6, 1, true).translate(0, 1.09, 0);
+  private readonly stopSignGeo = new THREE.CylinderGeometry(.422, .422, plateDepth, 8, 1, false, Math.PI / 8)
+    .rotateX(Math.PI / 2).translate(0, 2.35, -plateOffset);
+  private readonly plateGeo = withVisualRandom(() => new THREE.BoxGeometry(1, 1, 1));
   private readonly signalPoleGeo: THREE.BufferGeometry;
   private readonly signalArmGeo = new THREE.BoxGeometry(1, 0.12, 0.12).translate(0.5, signalY + .39, 0);
   private readonly signalHeadGeo: THREE.BufferGeometry = new THREE.BoxGeometry(.44, 1.22, .27).translate(0, signalY, 0);
@@ -289,6 +385,7 @@ export class StreetDetails {
     const stains: Placement[] = [];
     const signPosts: Placement[] = [];
     const stopSigns: Placement[] = [];
+    const plates: Placement[] = [];
     const signalPoles: Placement[] = [];
     const signalArms: Placement[] = [];
     const signalHeads: Placement[] = [];
@@ -302,6 +399,18 @@ export class StreetDetails {
     const ads: Placement[] = [];
     const textPanels: TextPanel[] = [];
     const wirePositions: number[] = [];
+    const roadsidePlate = (p: Placement, kind: 'speed' | 'stop', text: string, w: number, h: number, height: number) => {
+      const s = Math.sin(p.yaw), c = Math.cos(p.yaw), y = p.y + height;
+      const x = p.x - s * plateOffset, z = p.z - c * plateOffset, face = plateDepth / 2 + .001;
+      if (kind === 'stop') stopSigns.push(p);
+      else plates.push({ x, y, z, yaw: p.yaw, sx: w, sy: h, sz: plateDepth });
+      textPanels.push({ x: x - s * face, y, z: z - c * face, yaw: Math.PI - p.yaw, w, h, text, kind });
+      if (hash01(Math.floor(p.x), Math.floor(p.z)) < .125) {
+        const side = kind === 'stop' ? .201 : .158;
+        textPanels.push({ x: x + s * face + c * side, y: y - .13, z: z + c * face - s * side,
+          yaw: -p.yaw, w: .184, h: .126, text: 'HONK', kind: 'sticker' });
+      }
+    };
 
     for (const seg of net.segs.values()) {
       const t = ROAD_TYPES[seg.type];
@@ -481,7 +590,7 @@ export class StreetDetails {
         } else {
           const p = { x, y: f.y + edgeLift(t, off), z, yaw };
           signPosts.push(p);
-          stopSigns.push(p);
+          roadsidePlate(p, 'stop', 'STOP', stopWidth, stopWidth, 2.35);
         }
       }
 
@@ -498,7 +607,10 @@ export class StreetDetails {
         for (let i = 0; i < named.length; i++) {
           const road = named[i];
           const rf = frameAt(road, road.a === node.id ? 0 : road.length);
-          textPanels.push({ ...pole, y: pole.y + 2.22 + i * 0.43, yaw: Math.PI / 2 - yawAt(rf), w: 3.15, h: 0.36, text: road.name, kind: 'street' });
+          const w = Math.min(3.15, Math.max(1.52, .175 * road.name.length + .26));
+          const y = pole.y + 2.22 + i * .43, yaw = Math.PI / 2 - yawAt(rf);
+          plates.push({ ...pole, y, yaw: -yaw, sx: w, sy: .36, sz: bladeDepth });
+          textPanels.push({ ...pole, y, yaw, w, h: .36, text: road.name, kind: 'street' });
         }
       }
     }
@@ -511,9 +623,8 @@ export class StreetDetails {
       if (d <= seg.trimA) continue;
       const f = frameAt(seg, d), r = sideAt(f), off = t.width / 2 + 0.7;
       const p = { x: f.p.x + r.x * off, y: f.y + edgeLift(t, off), z: f.p.z + r.z * off, yaw: yawAt(f) };
-      signPosts.push(p);
-      textPanels.push({ ...p, x: p.x - f.t.x * .06, z: p.z - f.t.z * .06, yaw: Math.PI - yawAt(f),
-        y: p.y + 1.92, w: 0.56, h: 0.78, text: String(Math.round((t.speed * 2.237) / 5) * 5), kind: 'speed' });
+      signPosts.push({ ...p, sy: 2.24 / 2.3 });
+      roadsidePlate(p, 'speed', String(Math.round((t.speed * 2.237) / 5) * 5), .56, .78, 1.92);
     }
 
     this.addInstances(this.utilityPoleGeo, this.wood, utilityPoles, true);
@@ -524,7 +635,8 @@ export class StreetDetails {
     this.addInstances(this.crosswalkGeo, this.white, crosswalks, false, 3);
     this.addInstances(this.stainGeo, this.asphaltDark, stains, false, 4);
     this.addInstances(this.signPostGeo, this.galvanized, signPosts, true);
-    this.addInstances(this.stopSignGeo, this.red, stopSigns, true);
+    this.addInstances(this.stopSignGeo, this.plateMetal, stopSigns, true);
+    withVisualRandom(() => this.addInstances(this.plateGeo, this.plateMetal, plates, true));
     this.addInstances(this.signalPoleGeo, this.darkMetal, signalPoles, true);
     this.addInstances(this.signalArmGeo, this.darkMetal, signalArms, true);
     this.addInstances(this.signalHeadGeo, this.signalDark, signalHeads, true);
@@ -615,7 +727,9 @@ export class StreetDetails {
   private buildTextMesh(panels: TextPanel[]) {
     if (!panels.length) return undefined;
     const cellW = 256, cellH = 96, cols = 8, maxLabels = 320;
-    const labels = [...new Map(panels.map((p) => [`${p.kind}:${p.text}`, p])).values()].slice(0, maxLabels);
+    const unique = [...new Map(panels.map((p) => [`${p.kind}:${p.text}`, p])).values()];
+    // Repeated traffic markings must survive even in a county with hundreds of street names.
+    const labels = unique.sort((a,b) => Number(a.kind === 'street') - Number(b.kind === 'street')).slice(0, maxLabels);
     const rows = Math.ceil(labels.length / cols);
     let canvasH = 128;
     while (canvasH < rows * cellH) canvasH *= 2;
@@ -632,28 +746,8 @@ export class StreetDetails {
       ctx.translate(x, y);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      if (p.kind === 'street') {
-        ctx.fillStyle = '#17633d';
-        ctx.fillRect(2, 7, cellW - 4, cellH - 14);
-        ctx.strokeStyle = '#e8eee7';
-        ctx.lineWidth = 3;
-        ctx.strokeRect(5, 10, cellW - 10, cellH - 20);
-        ctx.fillStyle = '#ffffff';
-        const name = p.text.toUpperCase();
-        let size = 38;
-        do { ctx.font = `800 ${size--}px Arial, sans-serif`; } while (size > 19 && ctx.measureText(name).width > cellW - 22);
-        ctx.fillText(name, cellW / 2, cellH / 2 + 1, cellW - 22);
-      } else if (p.kind === 'speed') {
-        ctx.fillStyle = '#f7f6ee';
-        ctx.fillRect(38, 3, cellW - 76, cellH - 6);
-        ctx.strokeStyle = '#171717';
-        ctx.lineWidth = 5;
-        ctx.strokeRect(42, 7, cellW - 84, cellH - 14);
-        ctx.fillStyle = '#111111';
-        ctx.font = '700 18px Arial, sans-serif';
-        ctx.fillText('SPEED', cellW / 2, 26);
-        ctx.font = '900 48px Arial Black, sans-serif';
-        ctx.fillText(p.text, cellW / 2, 63);
+      if (p.kind !== 'road' && p.kind !== 'arrow') {
+        paintPlate(ctx, p, cellW, cellH);
       } else if (p.kind === 'arrow') {
         ctx.fillStyle = '#f1efe4';
         ctx.beginPath();
@@ -694,8 +788,9 @@ export class StreetDetails {
             [p.x + xx.x * hw, p.y + hh, p.z + xx.z * hw],
             [p.x - xx.x * hw, p.y + hh, p.z - xx.z * hw],
           ];
+      const offset = p.kind === 'street' ? bladeDepth / 2 + .001 : 0;
       for (const q of corners) {
-        pos.push(q[0], q[1], q[2]);
+        pos.push(q[0] + zz.x * offset, q[1], q[2] + zz.z * offset);
         nor.push(p.horizontal ? 0 : zz.x, p.horizontal ? 1 : 0, p.horizontal ? 0 : zz.z);
       }
       const u0 = slot.x / canvas.width, u1 = (slot.x + cellW) / canvas.width;
@@ -706,7 +801,7 @@ export class StreetDetails {
         // Each face has its own upright UVs. A DoubleSide quad shows the
         // front's lettering backwards when approached from the other street.
         for (const q of corners) {
-          pos.push(q[0], q[1], q[2]);
+          pos.push(q[0] - zz.x * offset, q[1], q[2] - zz.z * offset);
           nor.push(-zz.x, 0, -zz.z);
         }
         uv.push(u1, v0, u0, v0, u0, v1, u1, v1);

@@ -46,13 +46,36 @@ function slopCannon(g: GenCtx) {
   for (let y = 3; y < top; y += 3.5) mb.box(tx - 1.4, tx + 1.4, y, y + 0.25, tz - 1.4, tz + 1.4, { side: grate, top: grate });
   mb.box(tx - 1.4, tx + 1.4, top, top + 0.25, muzzle[2] - 0.8, tz + 1.4, { side: grate, top: grate });
   // the slogan, big, on a long base facing the road
-  mb.box(-13, 13, 0, 1.2, 9.5, 11, { side: WALL.concrete(0x2a2a2a), top: M('plain', 2, 2, 0x1a1a1a) });
-  mb.box(-12.5, 12.5, 1.2, 1.2 + 25 * (160 / 1024), 10, 10.4, { f: S('lm:cannonSign'), b: S('lm:cannonSign'), side: M('plain', 2, 2, 0x111111), top: M('plain', 2, 2, 0x111111) });
-  // plaque + ticket booth with the Cannon Boys banner
+  // Leave the admissions window clear of the first word on the street marquee.
+  const signLeft = -8.2, signRight = 14.1;
+  mb.box(signLeft - 0.4, signRight + 0.4, 0, 1.2, 9.5, 11, { side: WALL.concrete(0x2a2a2a), top: M('plain', 2, 2, 0x1a1a1a) });
+  mb.box(signLeft, signRight, 1.2, 1.2 + (signRight - signLeft) * (160 / 1024), 10, 10.4, { f: S('lm:cannonSign'), b: S('lm:cannonSign'), side: M('plain', 2, 2, 0x111111), top: M('plain', 2, 2, 0x111111) });
   mb.box(-9, -5, 1.6, 3.1, 4.02, 4.2, { f: S('lm:cannonPlaque'), side: M('plain', 2, 2, 0x6b4a2a), b: null });
-  mb.box(-W / 2 + 2, -W / 2 + 6, 0, 3, D / 2 - 7, D / 2 - 4, { side: M('metalPanel', 4, 4, 0x2a2a2c), top: ROOF.flat() });
-  mb.decal('+z', -W / 2 + 4, 3.05, D / 2 - 4, 4, 1, S('lm:cannonBanner'), 0.02);
-  mb.decal('+z', -W / 2 + 4, 0.8, D / 2 - 4, 2, 1.2, S('winPictureLit'));
+  const left = -W / 2 + 1.1, right = left + 5.1, split = left + 3, front = D / 2 - 3.8;
+  const shell = M('metalPanel', 6, 3, 0xdab78d), enamel = S('plain', 0x983e35), tin = S('plain', 0xb2b3a8);
+  // A real service opening with a recessed wall, till and projecting counter.
+  mb.box(left, right, 0, 2.85, front - 3, front, { side: shell, f: null, top: null });
+  mb.panelZ((left + right) / 2, front - 0.65, right - left, 0.15, 2.85, S('plain', 0xa18661));
+  mb.box(left, split, 0, 0.98, front - 0.12, front, { side: shell, top: tin });
+  mb.box(left, split + 0.07, 0.98, 1.09, front - 0.68, front + 0.33, { side: enamel, top: tin });
+  mb.box(left + 0.20, left + 0.73, 1.09, 1.34, front - 0.48, front - 0.17, { side: S('plain', 0x464b46), top: tin });
+  mb.box(left + 0.25, left + 0.66, 1.34, 1.56, front - 0.38, front - 0.29, { side: tin, f: S('plain', 0x548476) });
+  // A paper-ticket roll on the sill, with a short strip pulled toward the customer.
+  mb.push().translate(left + 1.8, 1.24, front + 0.02).rotX(Math.PI / 2);
+  mb.cyl(0, 0, 0.15, -0.10, 0.10, 12, S('plain', 0xe6b975));
+  mb.cyl(0, 0, 0.045, 0.10, 0.106, 8, S('plain', 0x544b3d));
+  mb.pop();
+  mb.flat(left + 1.66, left + 1.9, front + 0.02, front + 0.27, 1.101, S('plain', 0xebbe7b));
+  for (const x of [left + 0.045, split - 0.045]) mb.box(x - 0.045, x + 0.045, 1.09, 2.82, front - 0.12, front, tin);
+  mb.box(split, right, 0, 2.85, front - 0.09, front, { side: shell, top: null });
+  mb.decal('+z', (split + right) / 2, 0.94, front, right - split - 0.19, 1.44, S('lm:cannonTickets'), 0.025);
+  // A little weather protection, with the original Cannon Boys sign as the fascia.
+  mb.box(left - 0.15, right + 0.15, 2.76, 3.43, front - 3.1, front + 0.74, {
+    side: enamel, f: S('lm:cannonBanner'), top: ROOF.flat(), bottom: S('plain', 0xdbceb6),
+  });
+  // Single queue rail. The street approach and the space in front of the window stay open.
+  for (const z of [front + 1.18, front + 3.03]) mb.boxC(split, z, 0.10, 0.10, 0.12, 1.04, tin);
+  mb.box(split - 0.045, split + 0.045, 0.91, 1.04, front + 1.18, front + 3.03, enamel);
   for (const x of [-W / 2 + 1.2, W / 2 - 1.2]) flagpole(g, x, D / 2 - 1.2, 10, 3);
   for (const x of [-12, 12]) lampPost(g, x, 7.5, 7, 2);
   for (let i = 0; i < 4; i++) tree(g, -W / 2 + 3 + i * ((W - 6) / 3), -D / 2 + 2, 0.7);

@@ -45,6 +45,25 @@ export function registerLandmarkArt() {  // ------------------------------------
     textFit(c, 'LOOSE CANNON · SHORT FUSE', h * 1.8, 18, w - h * 1.9, h * 0.34, { family: F.block, color: '#111' });
     textFit(c, 'PLAY WITH FIRE', h * 1.8, h * 0.58, w - h * 1.9, h * 0.3, { family: F.block, color: '#b3202a' });
   });
+  lm('lm:cannonTickets', 256, 192, (c, w, h) => {
+    fill(c, w, h, '#303e36');
+    c.fillStyle = '#eee0b7';
+    c.fillRect(5, 5, w - 10, h - 10);
+    c.fillStyle = '#244438';
+    c.fillRect(8, 8, w - 16, 34);
+    textFit(c, 'TICKETS', 22, 9, w - 44, 30, { family: F.sign, weight: 900, color: '#f7eecb', spacing: 0.08 });
+    textFit(c, 'ROUND TRIPS', 14, 47, w - 28, 54, { family: F.block, color: '#293b31' });
+    // The operator hung this red card over the return fare.
+    c.save();
+    c.translate(w / 2, 135);
+    c.rotate(-0.055);
+    c.fillStyle = '#b13e31';
+    c.fillRect(-w * 0.43, -28, w * 0.86, 56);
+    textFit(c, 'SOLD OUT', -w * 0.4, -27, w * 0.8, 51, { family: F.block, color: '#fff3d7' });
+    c.restore();
+    c.fillStyle = '#746c58';
+    for (const x of [11, w - 11]) for (const y of [15, h - 15]) { circle(c, x, y, 2); c.fill(); }
+  }, { res: 0.75 });
 
   // ---------------------------------------------------------------- Slop 69 Field
   lm('lm:field', 512, 512, (c, w, h) => {

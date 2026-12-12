@@ -16,7 +16,7 @@ const FACES: Record<string, AdvisorId> = { ShovelReady: 'chad', OneMoreLane: 'da
 /** real seconds between posts, and between small-talk posts (after at least QUIET s without one) */
 const POST_GAP = 14, CHATTER = [50, 90], QUIET = 40;
 /** news that jumps the line (and may repeat sooner) */
-const BIG = new Set<FeedEventKind>(['gameStart', 'populationMilestone', 'bankrupt', 'blackout', 'waterOutage', 'sewageBackup', 'landfillFull', 'buildingBurned', 'communeForever', 'communeLawsuitLost', 'communeBribed', 'maxLevelReached']);
+const BIG = new Set<FeedEventKind>(['gameStart', 'populationMilestone', 'bankrupt', 'blackout', 'waterOutage', 'sewageBackup', 'landfillFull', 'buildingBurned', 'communeForever', 'communeLawsuitLost', 'communeBribed', 'maxLevelReached', 'slopCannonCommissioned']);
 /** everyday news: once every two minutes at most */
 const ROUTINE = new Set<FeedEventKind>(['roadBuilt', 'stroadBuilt', 'zoned', 'buildingOpened', 'buildingLeveled', 'buildingDemolished', 'crash', 'drunkCrash', 'trafficJam', 'treesCut', 'communeProtest', 'nightfall', 'weatherChange', 'serviceBuilt', 'laneAdded', 'roadBulldozed']);
 

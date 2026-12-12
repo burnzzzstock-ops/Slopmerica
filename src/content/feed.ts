@@ -92,6 +92,12 @@ const templates: Record<FeedEventKind, readonly string[]> = {
     'Finally, {city} has {building}. We used to drive eleven minutes for this.',
     'Ribbon: cut. Parking: 92% empty. Economic development: achieved.',
   ],
+  slopCannonCommissioned: [
+    '{city} spent {amount} on a Slop Cannon. The receipt says OFFICE SUPPLIES. I would like to see the stapler.',
+    'Someone at the Slop Cannon permit hearing asked about the return trip. The Cannon Boys handed him a bus schedule.',
+    'The Slop Cannon plans show one seat. Zoning made the Cannon Boys explain where the second car would park.',
+    'When the Slop Cannon opens I’m sending Mom her casserole dish back. If you live between here and Mom, heads up.',
+  ],
   buildingLeveled: [
     '{building} leveled up. Same parking lot, now with stone veneer.',
     'Luxury upgrade at {building}: rent up, shrub count unchanged.',

@@ -1765,6 +1765,7 @@ export class Hud implements UiSink {
         </div>
         ${off ? `<p class="in-note in-warn" id="in-link">${uiIcon('status', 'warning', '🚧', 18)} ${esc(g.roadLinkText?.(b) ?? '')}</p>` : ''}
         ${!svc && !off ? `<p class="in-note">${landmarkEffects(b.landmark)}</p>` : ''}
+        ${b.landmark === 'slopCannon' ? '<p class="in-blurb">Lost and found: one left boot. For the right boot, call the next county.</p>' : ''}
         <div class="in-actions">${off ? `<button id="in-road">${uiIcon('toolbar', 'roads', '🛣️', 18)} Draw a road</button>` : ''}<button class="danger" id="in-bulldoze">${uiIcon('toolbar', 'bulldoze', '💣', 18)} Bulldoze</button></div>`;
     } else if (sel.kind === 'building' && isZoned(sel.b)) {
       const b = sel.b;

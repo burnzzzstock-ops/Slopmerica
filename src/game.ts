@@ -564,7 +564,7 @@ export class Game {
     this.sim.events.on('disaster', event => this.audio.disaster(event));
     this.buildings.onComplete = ((orig) => (b: Bld) => {
       orig?.(b);
-      if (b.zone !== 'resLow' && b.zone !== 'resHigh' && fx.float() < 0.35) this.feed.push('buildingOpened', { building: b.label, brand: brandName(b.brand), at: { x: b.x, z: b.z } });
+      if (b.zone !== 'resLow' && b.zone !== 'resHigh' && fx.float() < 0.35 && b.landmark !== 'slopCannon') this.feed.push('buildingOpened', { building: b.label, brand: brandName(b.brand), at: { x: b.x, z: b.z } });
       this.traffic.grandOpening(b); // a new drive-thru: the town lines up (traffic pass)
     })(this.buildings.onComplete);
     this.buildings.onLevel = ((orig) => (b: Bld) => {
@@ -910,7 +910,7 @@ export class Game {
     this.trees.recordCuts();
     const b = this.buildings.placeLandmark(id, spot.x, spot.z, spot.yaw);
     this.pushUndo({ kind: 'place', bldId: b.id, refund: cost, label: name, trees: this.trees.takeCuts() });
-    this.feed.push('buildingOpened', { building: b.label, brand: name, at: { x: b.x, z: b.z } });
+    this.feed.push(id === 'slopCannon' ? 'slopCannonCommissioned' : 'buildingOpened', { building: b.label, brand: name, amount: cost, at: { x: b.x, z: b.z } });
     this.audio.playAt(id === 'slopCannon' ? 'cannon' : 'build', spot.x, spot.z);
     // it can go down before its road, but it does nothing until one links it to the network
     const off = this.linkProblem?.(b);

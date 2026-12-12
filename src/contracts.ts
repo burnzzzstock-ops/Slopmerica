@@ -79,6 +79,8 @@ export interface BuildingModel {
   label: string; // display name, e.g. "Possum Pete's Gas-N-Go" or "The Vue @ Creekside"
   brand?: string;
   emitters: Emitter[];
+  /** Local pedestrian entrance on a standalone shop's clear forecourt. */
+  shopDoor?: { x: number; z: number };
   /**
    * Where live cars park, in local space like the geometry (traffic pass,
    * audit round 7 #6): lot stalls and driveways ('stall', 'drive'), and a
@@ -164,6 +166,7 @@ export type FeedEventKind =
   | 'roadBulldozed'
   | 'zoned'
   | 'buildingOpened'
+  | 'slopCannonCommissioned'
   | 'buildingLeveled'
   | 'buildingDemolished'
   | 'crash'

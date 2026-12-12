@@ -1330,6 +1330,7 @@ export class Game {
     const spd = SPEEDS[this.sim.speed];
     this.rts.update(dt);
     // the simulation: whole fixed steps for the game time this frame covers
+    const stepsBefore = this.steps;
     this.advance(dt * spd);
     this.env.hour = this.hour;
     // tighter near plane when zoomed in, deeper when zoomed out (depth precision)
@@ -1524,7 +1525,10 @@ export class Game {
       // Low applies the same look in each material's canvas tone-map chunk.
       if (!this.post.active) applyLowGrade(this.env, this.post.look, this.renderer);
       else this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      if (dt > 0) this.shadows.prepareFrame(this.time);
+      if (dt > 0) {
+        const quietNext = this.q.name === 'low' && this.steps !== stepsBefore && this.owed + dt * spd < STEP_SECONDS - 1e-9;
+        this.shadows.prepareFrame(this.time, quietNext ? dt : 0);
+      }
       this.post.render(n, this.rts.distance);
       P.lap('render');
       if (this.blackChecks.length && performance.now() >= this.blackChecks[0] && !document.hidden) {

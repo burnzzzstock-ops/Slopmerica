@@ -26,6 +26,8 @@ export class CascadeShadows {
   private materials = new Set<THREE.Material>();
   private nextShadowRefresh = [0, 0];
   private frameTime?: number;
+  private predictedQuietFrame = 0;
+  private nearDeferred = false;
   private lastCameraPosition = new THREE.Vector3();
   private lastCameraRotation = new THREE.Quaternion();
   private lastSunDirection = new THREE.Vector3();
@@ -126,8 +128,9 @@ export class CascadeShadows {
   }
 
   /** Direct passes such as photo exports always receive fresh shadows. */
-  prepareFrame(time: number) {
+  prepareFrame(time: number, predictedQuietFrame = 0) {
     this.frameTime = time;
+    this.predictedQuietFrame = predictedQuietFrame;
   }
 
   private update(camera: THREE.PerspectiveCamera) {
@@ -161,8 +164,20 @@ export class CascadeShadows {
         shadow.autoUpdate = false;
         const reset = refresh || !shadow.map || shadow.needsUpdate;
         const due = this.nextShadowRefresh[index];
-        shadow.needsUpdate = reset || now >= due;
-        if (shadow.needsUpdate) {
+        const scheduled = now >= due;
+        shadow.needsUpdate = reset || scheduled;
+        if (index === 0) {
+          // Only move the larger map, and leave 25% headroom before either
+          // cascade's next slot. A newly busy next frame still pays the debt.
+          const clearUntil = Math.min(due + 1 / 30, this.nextShadowRefresh[1]);
+          const defer = scheduled && !reset && !this.nearDeferred && this.predictedQuietFrame > 0 &&
+            now + this.predictedQuietFrame * 1.25 < clearUntil;
+          shadow.needsUpdate = reset || this.nearDeferred || (scheduled && !defer);
+          this.nearDeferred = defer;
+        }
+        // Advance nominal deadlines on their original frame, even if the
+        // near draw moves. A later refresh never shifts either cascade's phase.
+        if (reset || scheduled) {
           const interval = index === 0 ? 1 / 30 : 1 / 15;
           this.nextShadowRefresh[index] = reset ? now + (index === 0 ? interval : interval * .75)
             : due + (Math.floor((now - due) / interval) + 1) * interval;
@@ -173,6 +188,7 @@ export class CascadeShadows {
       this.lastSunDirection.copy(this.csm.lightDirection);
     }
     this.frameTime = undefined;
+    this.predictedQuietFrame = 0;
     this.csm.update();
     this.lightFrame.lookAt(this.origin, this.csm.lightDirection, this.up);
     this.inverseLightFrame.copy(this.lightFrame).invert();

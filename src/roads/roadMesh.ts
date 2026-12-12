@@ -17,7 +17,7 @@ import {
 } from './roadSection';
 import type { SignalStateProvider } from './streetDetails';
 import type { WorldFields } from '../contracts';
-import { RoadSurfaceState, roadWearTexture } from './roadSurface';
+import { RoadSurfaceState, roadWearTexture, roadAggregateTexture } from './roadSurface';
 import type { ReflectiveRoad } from './roadReflection';
 
 const REPEAT = 12; // meters per texture repeat along the road
@@ -536,15 +536,15 @@ function roadTexture(t: RoadType, maxAniso: number): THREE.CanvasTexture {
     holdTone(ctx, cx0, 0, cx1 - cx0, H, toneRoad);
     if (sw > 0) {
       const walks: [number, number][] = [[0, px(sw)], [W - px(sw), W]];
-      ctx.save();
       for (const [a, b] of walks) {
+        ctx.save();
         ctx.beginPath(); ctx.rect(a, 0, b - a, H); ctx.clip();
         for (let i = 0; i < 26; i++) {
           const rx = px(0.32 + rnd() * 0.5), ry = rx * (1 + rnd() * 1.6);
           blotch(ctx, W, H, false, a + rnd() * (b - a), rnd() * H, rx, ry, i & 1 ? '196,194,186' : '92,90,84', 0.12 + rnd() * 0.1);
         }
+        ctx.restore();
       }
-      ctx.restore();
       ctx.fillStyle = 'rgba(58,50,38,0.24)'; // dirt and leaf litter in the gutter pans
       ctx.fillRect(px(sw), 0, px(GUTTER), H);
       ctx.fillRect(W - px(sw) - px(GUTTER), 0, px(GUTTER), H);
@@ -635,7 +635,8 @@ function asphaltTexture(maxAniso: number) {
 /** All paved surfaces project the same asphalt and wear in world metres.
  * The road maps still supply lane markings, medians, gutters and sidewalks.
  * White crossing bars keep their alpha test and use the shared asphalt between bars. */
-function sharedAsphalt(mat: THREE.MeshStandardMaterial, texture: THREE.Texture, wear: THREE.Texture, state: RoadSurfaceState, road?: RoadType) {
+function sharedAsphalt(mat: THREE.MeshStandardMaterial, texture: THREE.Texture, wear: THREE.Texture,
+  detail: { value: THREE.DataTexture | null }, state: RoadSurfaceState, road?: RoadType) {
   const previous = mat.onBeforeCompile;
   const junction = mat.map === texture;
   const span = road ? carriageHalf(road) / road.width : 1;
@@ -644,9 +645,10 @@ function sharedAsphalt(mat: THREE.MeshStandardMaterial, texture: THREE.Texture, 
     previous.call(mat, shader, renderer);
     shader.uniforms.uRoadAsphalt = { value: texture };
     shader.uniforms.uRoadWear = { value: wear };
+    shader.uniforms.uRoadDetail = detail;
     Object.assign(shader.uniforms, state.uniforms);
     Object.assign(shader.uniforms, state.reflection.uniforms);
-    shader.uniforms.uAsphaltSpan = { value: new THREE.Vector2(span, median) };
+    shader.uniforms.uAsphaltSpan = { value: new THREE.Vector4(span, median, road?.width ?? 1, road?.laneW ?? 1) };
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 aRoadState;\nvarying vec3 vRoadState;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoadState = aRoadState;');
@@ -675,11 +677,43 @@ function sharedAsphalt(mat: THREE.MeshStandardMaterial, texture: THREE.Texture, 
       diffuseColor.rgb *= 1.0 - asphaltMask * min(0.75, crackWear + patchWear + oil);
       float roadPuddle = uRoadWet * uRoadWet * vRoadState.y * smoothstep(0.32, 0.67, roadMarks.b);
       diffuseColor.rgb *= 1.0 - asphaltMask * roadPuddle * 0.15;
+      #ifdef ROAD_AGGREGATE
+        // Grain, oxidised binder and settlement have different physical scales.
+        // World projection continues through zebras, turns and junction mouths.
+        vec4 chips = texture2D(uRoadDetail, vLampW.xz / 2.5);
+        vec4 fines = texture2D(uRoadDetail, patchUv * 8.3);
+        float mottling = texture2D(uRoadDetail, vLampW.zx / 36.0).a - .5;
+        float fleck = chips.b - .5;
+        float stoneLight = .92 * fleck + .37 * (fines.b - .5) + .25 * (chips.a - .5);
+        float film = (fines.a - .5) * .46 + .38 * mottling;
+        float rubber = 0.;
+        ${road ? `
+          // Measure inwards from either outside lane. This handles one-way,
+          // divided and centre-turn roads with the same track spacing.
+          float inset = (uAsphaltSpan.x - lateral) * uAsphaltSpan.z;
+          float centre = abs(mod(inset, uAsphaltSpan.w) - .5 * uAsphaltSpan.w);
+          float tread = abs(centre - .78 + .13 * mottling);
+          rubber = (1. - smoothstep(.06, .48, tread)) * asphaltMask * (1. - smoothstep(.2,.9,fwidth(inset)));
+          // Retain lane-local grime and repairs as a modulation of the
+          // continuous bed, with the largest variation close to the kerb.
+          float patina = clamp((roadDecal.g - .089) * 3.8, -.28, .16);
+          float shoulder = 1. - smoothstep(.04, .65, inset);
+          diffuseColor.rgb *= 1. + asphaltMask * (patina - shoulder * .15) - rubber * (.08 + .09 * vRoadState.z);
+        ` : ''}
+        float paint = carriage - asphaltMask;
+        float chipOut = (1. - smoothstep(.16, .33 + .13 * roadAge, chips.b + film * .45)) * paint;
+        diffuseColor.rgb = mix(diffuseColor.rgb, roadStone, chipOut * .80);
+        diffuseColor.rgb *= max(.32, 1. + stoneLight * mix(.36, 1., asphaltMask) + film * mix(.62, 1., asphaltMask));
+      #endif
     `);
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>',
       `#include <common>
       uniform sampler2D uRoadAsphalt, uRoadWear, tRoadReflection;
-      uniform vec2 uAsphaltSpan;
+      uniform vec4 uAsphaltSpan;
+      #if ${state.fineDetail ? '1' : '0'}
+        #define ROAD_AGGREGATE
+        uniform sampler2D uRoadDetail;
+      #endif
       uniform float uRoadWet, uRoadHasEnvironment, uRoadReflectionOn;
       uniform mat4 uRoadReflectionMatrix;
       uniform vec4 uRoadReflectionPlane;
@@ -688,7 +722,17 @@ function sharedAsphalt(mat: THREE.MeshStandardMaterial, texture: THREE.Texture, 
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         float dryStone = clamp(.74 + .15 * aggregate + .06 * binder - .13 * patchWear, .57, .96);
         roughnessFactor = mix(roughnessFactor, dryStone, asphaltMask);
+        #ifdef ROAD_AGGREGATE
+          roughnessFactor = clamp(roughnessFactor - .07 * rubber + film * .18 + fleck * .13, .46, .98);
+        #endif
         roughnessFactor = mix(roughnessFactor, 0.045, carriage * roadPuddle);`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        vec3 roadPlaneNormal = normal;
+        #ifdef ROAD_AGGREGATE
+          vec2 grain = (chips.rg - .5) * .52 + mat2(.8, -.6, .6, .8) * (fines.rg - .5) * .16;
+          grain *= mix(.30, 1., asphaltMask) * (1. - .97 * roadPuddle);
+          normal = normalize(normal + mat3(viewMatrix) * vec3(grain.x, 0., grain.y));
+        #endif`)
       .replace('#include <opaque_fragment>', `
         float roadFresnel = 0.04 + 0.96 * pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 5.0);
         outgoingLight += uRoadSky * roadFresnel * uRoadWet * carriage * (0.14 + roadPuddle * 0.5) * (1.0 - uRoadHasEnvironment);
@@ -697,7 +741,7 @@ function sharedAsphalt(mat: THREE.MeshStandardMaterial, texture: THREE.Texture, 
           vec2 mirrorUv = mirrorPoint.xy / max(mirrorPoint.w, 0.0001);
           float edge = min(min(mirrorUv.x, mirrorUv.y), min(1.0 - mirrorUv.x, 1.0 - mirrorUv.y));
           float planeDistance = abs(dot(uRoadReflectionPlane, vec4(vLampW, 1.0)));
-          vec3 roadNormal = inverseTransformDirection(normal, viewMatrix);
+          vec3 roadNormal = inverseTransformDirection(roadPlaneNormal, viewMatrix);
           float alignment = smoothstep(0.995, 0.9995, dot(roadNormal, uRoadReflectionPlane.xyz));
           float coplanar = (1.0 - smoothstep(0.015, 0.06, planeDistance)) * alignment;
           float mirrorMask = smoothstep(0.0, 0.025, edge) * step(0.0001, mirrorPoint.w) * coplanar;
@@ -710,12 +754,13 @@ function sharedAsphalt(mat: THREE.MeshStandardMaterial, texture: THREE.Texture, 
   mat.onBeforeRender = (...args) => {
     beforeRender.apply(mat, args);
     const scene = args[1];
+    if (state.fineDetail) detail.value ??= roadAggregateTexture(texture.anisotropy);
     if (scene.fog) state.uniforms.uRoadSky.value.copy(scene.fog.color);
     state.uniforms.uRoadHasEnvironment.value = scene.environment ? 1 : 0;
   };
   const key = mat.customProgramCacheKey.bind(mat);
   const variant = junction ? 'junction' : road ? 'road' : 'crosswalk';
-  mat.customProgramCacheKey = () => key() + '|world-asphalt-mirror-' + variant;
+  mat.customProgramCacheKey = () => key() + '|world-asphalt-mirror-' + variant + '-' + state.fineDetail;
 }
 
 /** Zebra bars for crosswalks: u runs across the road in metres (one bar per metre). */
@@ -795,20 +840,21 @@ export class RoadRenderer {
     }
     const jt = asphaltTexture(aniso);
     const wear = roadWearTexture(aniso);
+    const detail = { value: null };
     // the same asphalt as the roads (sky reflection included): with the default
     // env intensity junctions read as lighter grey discs
     this.junctionMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ map: jt, roughness: 0.92, metalness: 0, envMapIntensity: 0.5, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6 }));
     this.junctionMesh.receiveShadow = true;
     litByLamps(this.junctionMesh.material as THREE.MeshStandardMaterial);
-    sharedAsphalt(this.junctionMesh.material as THREE.MeshStandardMaterial, jt, wear, this.surfaceState);
+    sharedAsphalt(this.junctionMesh.material as THREE.MeshStandardMaterial, jt, wear, detail, this.surfaceState);
     for (const [id, material] of this.typeMats) {
-      if (id !== 'gravel') sharedAsphalt(material, jt, wear, this.surfaceState, ROAD_TYPES[id]);
+      if (id !== 'gravel') sharedAsphalt(material, jt, wear, detail, this.surfaceState, ROAD_TYPES[id]);
     }
     this.group.add(this.junctionMesh);
     this.crosswalkMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ map: crosswalkTexture(aniso), vertexColors: true, alphaTest: 0.5, roughness: 0.8, metalness: 0, envMapIntensity: 0.5, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }));
     this.crosswalkMesh.receiveShadow = true;
     litByLamps(this.crosswalkMesh.material as THREE.MeshStandardMaterial);
-    sharedAsphalt(this.crosswalkMesh.material as THREE.MeshStandardMaterial, jt, wear, this.surfaceState);
+    sharedAsphalt(this.crosswalkMesh.material as THREE.MeshStandardMaterial, jt, wear, detail, this.surfaceState);
     this.group.add(this.crosswalkMesh);
     this.concMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, side: THREE.DoubleSide }));
     this.concMesh.castShadow = true;
@@ -876,9 +922,29 @@ export class RoadRenderer {
     };
     this.lampPoles.onAfterShadow = () => poleGeo.setDrawRange(0, fullPoleVertices);
     const head = new THREE.BoxGeometry(0.5, 0.18, 0.9);
+    // Narrow the lower rim and the nose without adding any submitted faces.
+    const corners = head.attributes.position;
+    for (let i = 0; i < corners.count; i++) {
+      const lower = corners.getY(i) < 0, z = corners.getZ(i);
+      corners.setX(i, corners.getX(i) * (lower ? .83 : 1) * (z < 0 ? .81 : 1));
+      corners.setZ(i, z * (lower ? .86 : 1));
+    }
+    head.computeVertexNormals();
     head.translate(0, 7.8, -2.0);
     // the lamp head: sodium amber (was 0xffc27a, which the tone curve showed as a pale yellow; owner: "cozy warm night lights")
     this.lampMat = new THREE.MeshStandardMaterial({ color: 0x333333, emissive: 0xff9c44, emissiveIntensity: 0 });
+    this.lampMat.onBeforeCompile = shader => {
+      // At a distance the full fixture is a subpixel point of light. At
+      // street level only the recessed diffuser and a thin lip illuminate.
+      shader.vertexShader = 'varying vec3 vFixture;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\nvFixture = position - vec3(0., 7.8, -2.);');
+      shader.fragmentShader = 'varying vec3 vFixture;\n' + shader.fragmentShader
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          float farFixture = smoothstep(28., 105., length(vViewPosition));
+          float lens = 1. - smoothstep(.78, 1., length((vFixture.xz + vec2(0., .05)) / vec2(.17, .32)));
+          float rim = 1. - smoothstep(-.089, -.049, vFixture.y);
+          totalEmissiveRadiance *= mix(rim * (.12 + 1.9 * lens), 1., farFixture);`);
+    };
     this.lampHeads = new THREE.InstancedMesh(head, this.lampMat, 4000);
     this.lampPoles.count = this.lampHeads.count = 0;
     this.lampPoles.castShadow = true;
@@ -914,6 +980,16 @@ export class RoadRenderer {
 
   setNight(n: number) {
     this.lampMat.emissiveIntensity = n * 4 * GLOW.value;
+  }
+
+  /** A live downgrade keeps the original sky probe until reload. Drop the
+   * close-range material samples immediately, even while that probe exists. */
+  setFineDetail(enabled: boolean) {
+    if (this.surfaceState.fineDetail === enabled) return;
+    this.surfaceState.fineDetail = enabled;
+    for (const [id, mat] of this.typeMats) if (id !== 'gravel') mat.needsUpdate = true;
+    (this.junctionMesh.material as THREE.Material).needsUpdate = true;
+    (this.crosswalkMesh.material as THREE.Material).needsUpdate = true;
   }
 
   /** Connects visible traffic lights to the simulation without coupling render and traffic modules. */

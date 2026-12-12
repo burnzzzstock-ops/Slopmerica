@@ -320,6 +320,7 @@ export class Game {
     this.weather = new WeatherSystem({
       scene: this.scene, renderer: this.renderer, env: this.env, terrain: this.terrain,
       trees: this.trees, water: this.water, quality: this.q, mapId: opts.map,
+      getQuality: () => this.pendingQuality ?? this.q.name,
       climate: this.climate,
       requestWeather: (kind, days) => {
         // Keep the existing public override duration in 360-second sky days.
@@ -343,6 +344,7 @@ export class Game {
     this.net = new RoadNetwork(this.terrain, this.trees);
     this.net.map = { id: opts.map };
     this.roads = new RoadRenderer(this.net, this.renderer);
+    this.roads.setFineDetail(this.q.name === 'high' || this.q.name === 'ultra');
     this.scene.add(this.roads.group);
     this.zones = new Zoning(this.net, this.terrain, this.scene);
     this.buildings = new Buildings(this.scene, this.terrain, this.trees, this.zones, this.net);
@@ -1045,6 +1047,7 @@ export class Game {
     this.pendingQuality = name === this.q.name ? null : name;
     this.post.setQuality(next);
     this.water.setQuality(next.name);
+    this.roads.setFineDetail(name === 'high' || name === 'ultra');
     this.waterRefraction.setQuality(next.name);
     this.godRays.setQuality(next.name);
     this.shadows.setQuality(next);

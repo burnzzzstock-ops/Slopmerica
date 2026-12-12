@@ -327,6 +327,7 @@ export class Environment {
   /** 0 day .. 1 full night */
   night = 0;
   lightPollution = 0;
+  coastalAir = false;
   /** Read-only county smog share from WorldFields, independent of weather smoke. */
   smog = 0;
   private aerial: AerialUniforms;
@@ -689,9 +690,19 @@ export class Environment {
     this.fog.density = Math.max(haze, dusk * (.00036 + .0007 * lp));
     this.fog.mist = this.mist + smog * .45;
     this.fog.mistHeight = THREE.MathUtils.lerp(this.mistHeight, 110, smog * .65);
+    // A shallow marine layer softens distant low shoreline before the tops of
+    // the hills behind it. Exclude weather that already supplies its own fog.
+    const marine = this.coastalAir ? THREE.MathUtils.smoothstep(elev, -2, 2) *
+      (1 - THREE.MathUtils.smoothstep(elev, 9, 21)) * (1 - this.smoke) * (1 - Math.min(1, this.mist)) : 0;
+    if (marine > 0) {
+      this.fog.density *= 1 - .14 * marine;
+      this.fog.mist += .28 * marine;
+      this.fog.mistHeight = THREE.MathUtils.lerp(this.fog.mistHeight, 82, marine);
+    }
     this.fog.pack();
     this.aerial.aerialSunDirection.value.copy(this.sunDir);
     this.aerial.aerialSunTint.value.copy(this.sunColor).multiplyScalar(daylight * clear * (.5 + smog * .5));
+    if (marine > 0) this.aerial.aerialSunTint.value.multiplyScalar(1 + .65 * marine);
 
     // ---- sky dome uniforms
     const u = this.skyU;

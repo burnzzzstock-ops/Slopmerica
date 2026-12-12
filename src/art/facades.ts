@@ -1220,39 +1220,60 @@ export function registerFacades() {
     c.restore();
     if (L === 'a') grime(c, w, h, rngFor('officeBand:g'), 0.10);
   }, true, 0.75, 2);
-  // neonFacade: commercial high-rise, 4 bays x 4 floors, 3m x 3.5m, with little signs
+  // Commercial towers keep their large signs at the podium. On the shaft
+  // eight floors share a recessed bronze frame, with a few late-night tenants.
   wall('neonFacade', 512, 512, (c, w, h, L) => {
-    const rw = rngFor('neon:w');
-    const words = ['KARAOKE', 'NOODLES', 'VAPE', 'PAWN', 'LOANS', 'BAR', 'HOTEL', 'SLOP', 'MASSAGE*', 'ARCADE', 'CRYPTO', 'SUSHI', 'NAILS', 'BOBA', 'TAX'];
-    const cols = ['#ff2bd6', '#34f5ff', '#c6f432', '#ffb800', '#ff4b1f', '#8a5cff'];
-    if (L === 'a') {
-      // (was #3b3d44, black under a noon sun: the neon tower is a painted panel wall, not a hole)
-      fill(c, w, h, '#7c818a');
-      speckle(c, w, h, rngFor('neon'), 3000, 0.15, 0.05, 1.5);
-    }
-    for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) {
-      const x = i * 128 + 14, y = j * 128 + 16;
-      win(c, L, x, y, 100, 80, { cols: 3, rows: 1, lit: rw.float() < 0.6, litCol: litColor(rw), frame: '#2c2f36', sill: null, glassTop: '#8299ac', glassBot: '#33465b' });
-      if (rw.float() < 0.45) {
-        const word = words[Math.floor(rw.float() * words.length)];
-        const col = cols[Math.floor(rw.float() * cols.length)];
-        const vert = rw.float() < 0.5;
-        c.save();
-        if (vert) {
-          c.fillStyle = L === 'a' ? '#15161a' : '#000';
-          c.fillRect(x + 104, y - 12, 20, 110);
-          c.translate(x + 114, y + 43);
-          c.rotate(Math.PI / 2);
-          textFit(c, word, -52, -9, 104, 18, { family: F.sign, color: col });
-        } else {
-          c.fillStyle = L === 'a' ? '#15161a' : '#000';
-          c.fillRect(x, y + 84, 100, 24);
-          textFit(c, word, x + 3, y + 86, 94, 20, { family: F.sign, color: col });
+    const rw = rngFor('neon:suites');
+    const albedo = L === 'a';
+    c.save();
+    c.scale(1, .5);
+    for (let j = 0; j < 8; j++) {
+      const y = j * 128;
+      const day = ['#77949e', '#83939b', '#9aa2a6', '#627d8a'][j % 4];
+      const occupied = [.68,.28,.53,.19,.62,.73,.14,.43][j];
+      if (albedo) {
+        gradV(c, 0, y, w, 128, '#777b7a', '#48545a');
+        fill2(c, 0, y + 6, w, 4, '#afa997');
+        fill2(c, 0, y + 10, w, 9, '#27353b');
+        fill2(c, 0, y + 110, w, 3, '#88867d');
+        fill2(c, 0, y + 114, w, 3, '#363e42');
+      }
+      for (let i = 0; i < 4; i++) {
+        const x = 128 * i;
+        const lit = rw.float() < occupied;
+        const light = rw.pick(['#cfa270', '#ae9574', '#899ea7', '#c9bb9e', '#bc8754']);
+        const blind = rw.pick([0, 0, 6, 14, 24, 43]);
+        const partition = rw.float() < .35;
+        const lamp = rw.float() < .4;
+        if (albedo) {
+          gradV(c, x + 7, y + 19, 116, 89, day, '#283b44');
+          fill2(c, x + 7, y + 19, 116, blind, '#949186');
+          for (let slat = 2; slat < blind; slat += 5)
+            fill2(c, x + 7, y + 19 + slat, 116, 2, '#76766d');
+          fill2(c, x, y, 7, 128, '#29353b');
+          fill2(c, x + 2, y, 3, 128, '#b5ab95');
+          fill2(c, x + 123, y, 5, 128, '#424949');
+        } else if (lit) {
+          const width = partition ? 77 : 116;
+          litPane(c, x + 7, y + 20 + blind, width, 87 - blind, light);
+          if (lamp && blind < 10) fill2(c, x + 23, y + 31, width - 32, 3, '#ffdfae');
         }
-        c.restore();
+        // Mullions and transom shadow cut both the daylight and emissive maps.
+        for (const off of [44, 84]) {
+          fill2(c, x + off, y + 19, 4, 89, albedo ? '#243136' : '#000');
+          if (albedo) fill2(c, x + off, y + 19, 1.5, 89, '#a9a69a');
+        }
+        fill2(c, x + 7, y + 83, 116, 3, albedo ? '#36454b' : '#000');
+        if ((j === 2 && i === 3) || (j === 6 && i === 0)) {
+          fill2(c, x + 15, y + 87, 96, 21, '#161f25');
+          textFit(c, j === 2 ? 'KARAOKE' : 'SLOP FM', x + 20, y + 88, 86, 18,
+            { family: F.sign, color: j === 2 ? '#ee764d' : '#57bad3' });
+        }
       }
     }
-  }, true);
+    c.restore();
+    if (albedo) grime(c, w, h, rngFor('neon:streaks'), .09);
+  }, true, undefined, 2);
   // storefront: 2 bays x 1 floor, 4m x 4m (strip malls)
   const shopfront = (name: 'storefront' | 'fitnessFront') => wall(name, 512, 256, (c, w, h, L) => {
     const fitness = name === 'fitnessFront';

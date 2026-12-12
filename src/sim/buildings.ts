@@ -20,6 +20,7 @@ import { ROAD_TYPES } from '../roads/roadTypes';
 import { buildingLod, buildingSilhouette, coarseBuildingShadow, timeBuildingLod, withBuildingLodRandom } from '../render/buildingLod';
 import { BuildingClip, addBuildingClipAttribute, constructionHeight } from '../render/buildingClip';
 import { constructionFrame } from '../render/constructionFrame';
+import { formingFloor, liftingDeck, workingFloor } from '../buildings/worksite';
 import { scaledTowerModel, towerInstanceScale } from '../render/towerScale';
 import { shopFrontage, shopWalkGeometry } from '../buildings/shopFrontage';
 
@@ -68,7 +69,7 @@ export interface Bld {
   ask?: string;
   born: number;
   inst: number; // BatchedMesh instance id
-  buildInst: number; // temporary scaffold/crane instance (always in the Kit batch)
+  buildInst: number; // temporary ground frame (always in the Kit batch)
   buildH: number; // source height of the reusable construction model
   emitT: number;
 }
@@ -88,7 +89,7 @@ class Batch {
   usedVerts = 0;
   private usedIndices = 0;
   private count = 0;
-  private lods = new Map<number, { far: number; silhouette: number; coarseShadow: number; center: THREE.Vector3 }>();
+  private lods = new Map<number, { far: number; silhouette: number; coarseShadow: number; center: THREE.Vector3; clipSafe: boolean }>();
   private instances = new Map<number, { original: number; written: number; far: boolean; verticalScale: number }>();
   private lodMatrix = new THREE.Matrix4();
   private lodPoint = new THREE.Vector3();
@@ -134,7 +135,7 @@ class Batch {
     };
     scene.add(this.mesh);
   }
-  addGeometry(g: THREE.BufferGeometry, allowLod = true): number {
+  addGeometry(g: THREE.BufferGeometry, allowLod = true, distant?: THREE.BufferGeometry): number {
     addBuildingClipAttribute(g);
     // Imported vault geometry predates the baked ambient-visibility channel.
     if (!g.hasAttribute('ambientVisibility')) {
@@ -152,14 +153,14 @@ class Batch {
     const id = this.mesh.addGeometry(g);
     if (allowLod) {
       this.lodBuildMs += timeBuildingLod(() => {
-        const far = buildingLod(g);
+        const far = distant ?? buildingLod(g);
         if (far) {
           g.computeBoundingBox();
           const farId = this.addGeometry(far, false);
           const coarse = buildingSilhouette(far), silhouette = coarse ? this.addGeometry(coarse, false) : farId;
           const depth = coarseBuildingShadow(coarse ?? far);
           const coarseShadow = depth ? this.addGeometry(depth, false) : silhouette;
-          this.lods.set(id, { far: farId, silhouette, coarseShadow, center: g.boundingBox!.getCenter(new THREE.Vector3()) });
+          this.lods.set(id, { far: farId, silhouette, coarseShadow, center: g.boundingBox!.getCenter(new THREE.Vector3()), clipSafe: !!distant });
           if (depth) { this.lodVerts += depth.getAttribute('position').count; depth.dispose(); }
           this.lodVerts += far.getAttribute('position').count;
           if (coarse) { this.lodVerts += coarse.getAttribute('position').count; coarse.dispose(); }
@@ -250,10 +251,10 @@ class Batch {
         this.mesh.getMatrixAt(id, this.lodMatrix);
         this.lodPoint.copy(lod.center).applyMatrix4(this.lodMatrix);
         const distance = camera.position.distanceTo(this.lodPoint) * fovScale;
-        // Construction and its separate scaffolds stay exact. A shadow's
-        // sub-pixel furniture can disappear earlier than the visible facade.
+        // Procedural building proxies can lose clipped floor edges. The authored worksite
+        // proxies preserve those heights and carry the same fixed-ground flags as their source.
         const collapsing = this.ghosts.some(ghost => ghost.handle === id);
-        const growing = this.clip.active(id) || collapsing || Math.abs(this.lodMatrix.elements[5] - state.verticalScale) > 0.001;
+        const growing = (this.clip.active(id) && !lod.clipSafe) || collapsing || Math.abs(this.lodMatrix.elements[5] - state.verticalScale) > 0.001;
         useFar = !growing && distance > (shadow ? 300 : state.far ? 410 : 480);
         // Atlas repeats must stay exact in the visible scene. Coalesced wall
         // quads are silhouettes for the shadow pass only, never facade LODs.
@@ -335,6 +336,9 @@ export class Buildings {
   private shopWalks = new Map<Bld, number[]>();
   private dirtyWalks = new Set<Bld>();
   private walkShapes = new Map<boolean, number>();
+  private craneShapes = new Map<string, { id: number; bounds: THREE.Box3 }>();
+  private formingShape?: number;
+  private cranes = new Map<Bld, { handle: number; floor: number; offsetBounds: THREE.Box3; bounds: THREE.Box3; lastCut: number; seat: ReturnType<typeof workingFloor> }>();
   /** the dice for what grows where and how (seeded from the county's seed, saved) */
   readonly rng = new Rng(4242);
   private m4 = new THREE.Matrix4();
@@ -497,9 +501,11 @@ export class Buildings {
     const key = `construction|${w}|${d}|${h}`;
     let e = this.geoIds.get(key);
     if (!e) {
-      const geometry = withBuildingLodRandom(() => constructionFrame(w, d, h, w * 97 + d * 193 + h));
+      const seed = w * 97 + d * 193 + h;
+      const geometry = withBuildingLodRandom(() => constructionFrame(w, d, h, seed));
       const model: BuildingModel = { geometry, height: h, label: 'Construction', emitters: [] };
-      e = { id: this.kit.addGeometry(geometry, false), model };
+      const far = withBuildingLodRandom(() => constructionFrame(w, d, h, seed, true));
+      e = { id: this.kit.addGeometry(geometry, true, far), model };
       this.geoIds.set(key, e);
     }
     return { id: e.id, height: h };
@@ -579,6 +585,12 @@ export class Buildings {
   }
 
   private dropScaffold(b: Bld) {
+    const crane = this.cranes.get(b);
+    if (crane) {
+      this.kit.deleteInstance(crane.handle);
+      this.kit.deleteInstance(crane.floor);
+      this.cranes.delete(b);
+    }
     if (b.buildInst >= 0) {
       this.kit.deleteInstance(b.buildInst);
       b.buildInst = -1;
@@ -611,12 +623,60 @@ export class Buildings {
     const height = grow >= 1 ? null : constructionHeight(b.model.height, grow);
     batch.clip.set(b.inst, height === null ? null : height / verticalScale);
     if (b.buildInst >= 0) {
-      const scale = b.model.height / Math.max(1, b.buildH);
-      this.s.set(1, scale, 1);
+      // Keep a contractor's door, guardrails and walk at the same physical height on a
+      // four-metre shop and a tower. The reusable core stops at the real site cut.
+      this.s.set(1, 1, 1);
       this.m4.compose(this.v.set(b.x, b.y, b.z), this.q, this.s);
       this.kit.mesh.setMatrixAt(b.buildInst, this.m4);
-      this.kit.clip.set(b.buildInst, height === null ? null : height / scale);
+      this.kit.clip.set(b.buildInst, height === null ? null : Math.min(b.buildH, height));
+      if (b.model.height >= 36 && b.zone !== 'resLow' && b.w * b.d >= 2) this.placeCrane(b, height ?? b.model.height, verticalScale);
     }
+  }
+
+  private placeCrane(b: Bld, cut: number, verticalScale: number) {
+    const reach = Math.min(13, Math.min(b.w, b.d) * 3 + 2);
+    const luffing = (b.id & 1) !== 0;
+    const swing = (b.id % 4) * Math.PI / 2;
+    let rig = this.cranes.get(b);
+    if (!rig) {
+      const key = reach + '|' + luffing;
+      let shape = this.craneShapes.get(key);
+      if (!shape) {
+        shape = withBuildingLodRandom(() => {
+          const near = liftingDeck(reach, luffing, false), far = liftingDeck(reach, luffing, true);
+          near.computeBoundingBox();
+          const id = this.kit.addGeometry(near, true, far);
+          const bounds = near.boundingBox!.clone();
+          near.dispose();
+          return { id, bounds };
+        });
+        this.craneShapes.set(key, shape);
+      }
+      this.formingShape ??= withBuildingLodRandom(() => {
+        const near = formingFloor(false);
+        const id = this.kit.addGeometry(near, true, formingFloor(true));
+        near.dispose();
+        return id;
+      });
+      rig = { handle: this.kit.addInstance(shape.id), floor: this.kit.addInstance(this.formingShape),
+        offsetBounds: shape.bounds.clone().applyMatrix4(this.m4.makeRotationY(swing)), bounds: new THREE.Box3(),
+        lastCut: cut, seat: workingFloor(b.model.geometry, cut / verticalScale) };
+      this.cranes.set(b, rig);
+    }
+    if (rig.lastCut !== cut) {
+      rig.lastCut = cut;
+      rig.seat = workingFloor(b.model.geometry, cut / verticalScale);
+    }
+    const seat = rig.seat;
+    this.v.set(seat.x, seat.y * verticalScale, seat.z);
+    rig.bounds.copy(rig.offsetBounds).translate(this.v);
+    this.v.applyQuaternion(this.q);
+    this.v.x += b.x; this.v.y += b.y; this.v.z += b.z;
+    this.m4.compose(this.v, this.q, this.s.set(seat.width, 1, seat.depth));
+    this.kit.mesh.setMatrixAt(rig.floor, this.m4);
+    this.q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, b.yaw + swing);
+    this.m4.compose(this.v, this.q, this.s.set(1,1,1));
+    this.kit.mesh.setMatrixAt(rig.handle, this.m4);
   }
 
   // ------------------------------------------------------------------ growth
@@ -990,26 +1050,13 @@ export class Buildings {
       let minX = -b.hw, maxX = b.hw, minZ = -b.hd, maxZ = b.hd;
       let h = b.model.height;
       if (b.state === 'building') {
-        // Construction dressing is horizontally unscaled, while its vertical
-        // growth follows the eased building progress with an 18% minimum.
-        // Mirror generateConstruction's envelope so its crane, platforms and
-        // temporary barriers remain pickable outside the finished footprint.
-        const W = b.w * CELL, D = b.d * CELL;
-        const sw = Math.max(4, Math.min(W - 2.2, 22));
-        const sd = Math.max(4, Math.min(D - 2.2, 18));
-        const cz = -Math.max(0, D - sd) * 0.22;
-        minZ = Math.min(minZ, cz - sd / 2 - 0.42);
-        maxZ = Math.max(maxZ, cz + sd / 2 + 1.61);
-
-        let constructionTop = b.model.height;
-        if (b.buildH >= 14) {
-          const boom = Math.min(34, sw + 12);
-          const craneReach = sw / 2 + 1.3 + boom * 0.72;
-          minX = Math.min(minX, -craneReach);
-          maxX = Math.max(maxX, craneReach);
-          constructionTop *= 1 + Math.min(12, b.buildH * 0.25) / b.buildH;
+        const rig = this.cranes.get(b)?.bounds;
+        h = Math.max(6, constructionHeight(b.model.height, easeGrow(b.progress)));
+        if (rig) {
+          minX = Math.min(minX, rig.min.x); maxX = Math.max(maxX, rig.max.x);
+          minZ = Math.min(minZ, rig.min.z); maxZ = Math.max(maxZ, rig.max.z);
+          h = Math.max(h, rig.max.y);
         }
-        h = constructionTop;
       }
       inv.compose(new THREE.Vector3(b.x, b.y, b.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), b.yaw), new THREE.Vector3(1, 1, 1)).invert();
       r.copy(ray).applyMatrix4(inv);

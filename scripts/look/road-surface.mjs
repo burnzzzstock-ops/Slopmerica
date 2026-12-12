@@ -44,6 +44,7 @@ try {
       let randomState=1776;
       Math.random=()=>{randomState=(Math.imul(randomState,1664525)+1013904223)>>>0;return randomState/4294967296;};
       const rr=new RoadRenderer(net,renderer);
+      rr.setFineDetail?.(true);
       rr.setConditionProvider?.(()=>condition);
       rr.setWet(wet);
       rr.update();

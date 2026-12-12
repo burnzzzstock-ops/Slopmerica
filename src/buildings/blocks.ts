@@ -23,7 +23,7 @@ export const FAC = {
   glassB: (r?: Rng, c: C = WHITE) => M('glassB', 12, 30.4, c, { bays: 8, floors: 8, ph: ph(r) }),
   glassC: (r?: Rng, c: C = WHITE) => M('glassC', 12, 30.4, c, { bays: 8, floors: 8, ph: ph(r) }),
   officeBand: (r?: Rng, c: C = WHITE) => M('officeBand', 12, 28.8, c, { bays: 8, floors: 8, ph: ph(r) }),
-  neon: (r?: Rng, c: C = WHITE) => M('neonFacade', 12, 14, c, { bays: 4, floors: 4, ph: ph(r) }),
+  neon: (r?: Rng, c: C = WHITE) => M('neonFacade', 12, 28, c, { bays: 4, floors: 8, ph: ph(r) }),
   storefront: (r?: Rng, c: C = WHITE, brand?: Brand) => {
     const fitness = brand?.kind === 'fitness' || brand?.id === 'planetFatness';
     return M(fitness ? 'fitnessFront' : 'storefront', 8, 4, c, { bays: 2, floors: 1, ph: ph(r) });

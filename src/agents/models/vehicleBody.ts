@@ -3,6 +3,7 @@
 // A sedan, a hatch, an SUV, a minivan, a pickup cab and a van differ by a few dozen numbers in a CarPlan, not by code.
 import * as THREE from 'three';
 import { tileUv } from './vehicleDecals';
+import { addFormedHull, addTouringBumper, addTouringCab, addTouringGrille, addTouringMirrors } from './vehicleCoachwork';
 import { addWheel, boxG, clamp, curve, cylG, extrudeG, lerp, loftG, mirrorX, ModelBuilder, planeG, quadG, smooth, sphereG, triG, ZONE, type V3, type WheelSpec } from './vehicleKit';
 
 export interface CabPlan {
@@ -23,6 +24,7 @@ export interface CabPlan {
 }
 
 export interface CarPlan {
+  touringCab?: boolean;
   wheels: WheelSpec;
   zF: number; zR: number;
   axles?: number[];                          // every axle z, rear to front (default [zR, zF]); the front-most steers
@@ -83,135 +85,10 @@ const DARK = [0.06, 0.065, 0.07] as const;
 
 export interface CarBuild { hw: (z: number) => number; top: (z: number) => number; under: (z: number) => number; plan: CarPlan; L: number; W: number; H: number }
 
-export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
-  const { L, W, H } = mb;
-  const close = mb.close, near = mb.lod <= 1;
-  const w = plan.wheels, r = w.r;
-  const gap = plan.archGap ?? 0.055, R = r + gap;
-  const crown = plan.crown ?? 0.045;
-  const topAt = curve(plan.top);
-  const nz = plan.zNose ?? L / 2, tz = plan.zTail ?? -L / 2;
-  const hwBase = plan.hwAt ? curve(plan.hwAt) : () => plan.hw;
-  const axleZs = plan.axles ?? [plan.zR, plan.zF];
-  const frontAxle = Math.max(...axleZs);
-  // plan view: full width along the body, the corners rounded off over the last `rc` metres (a quarter-ellipse, not a ramp)
-  const widthAt = (z: number): number => {
-    const nt = plan.noseTaper ?? 0.16, tt = plan.tailTaper ?? 0.14, rc = plan.cornerR ?? 0.42;
-    const front = z > (nz + tz) / 2;
-    const u = front ? Math.max(0, (z - (nz - rc)) / rc) : Math.max(0, ((tz + rc) - z) / rc);
-    const k = front ? nt : tt;
-    return hwBase(z) * (1 - k * (1 - Math.sqrt(Math.max(0, 1 - u * u))));
-  };
-  const arches = axleZs.filter((z) => z > tz - R && z < nz + R).map((z) => ({ z, yc: r }));
-  const under = (z: number): number => {
-    let yb = plan.ride;
-    for (const a of arches) { const dz = z - a.z; if (Math.abs(dz) < R) yb = Math.max(yb, a.yc + Math.sqrt(R * R - dz * dz)); }
-    return yb;
-  };
-  // stations along the body: arch samples, the top-line control points, and a few near each end to round the plan view
-  const zs = new Set<number>();
-  const put = (z: number) => zs.add(Math.round(clamp(z, tz, nz) * 1000) / 1000);
-  const archSteps = mb.detailed ? 14 : mb.lod === 0 ? 6 : mb.lod === 1 ? 4 : 0;
-  for (const a of arches) { if (archSteps) for (let k = 0; k <= archSteps; k++) put(a.z + R * Math.cos((k / archSteps) * Math.PI)); else { put(a.z - R); put(a.z + R); } }
-  if (mb.lod < 2) for (const [z] of plan.top) put(z);
-  else for (const z of [plan.top[0][0], plan.top[plan.top.length - 1][0]]) put(z);
-  const endSteps = mb.lod === 0 ? [0, 0.06, 0.16, 0.34] : mb.lod === 1 ? [0, 0.1, 0.34] : [0];
-  for (const e of endSteps) { put(nz - e); put(tz + e); }
-  const cab = plan.cab;
-  for (const z of [cab.ws0, cab.bl]) put(z);
-  if (plan.split) put(plan.split.z);
-  let list = [...zs].sort((a, b) => a - b);
-  const minGap = mb.detailed ? 0.007 : mb.lod === 0 ? 0.05 : mb.lod === 1 ? 0.09 : 0.5;
-  const splitZ = plan.split ? Math.round(clamp(plan.split.z, tz, nz) * 1000) / 1000 : NaN;
-  list = list.filter((z, i) => i === 0 || i === list.length - 1 || z === splitZ || z - list[i - 1] >= minGap);
-
-  const claddingDark = plan.claddingColor ?? 0x18191b;
-  const cl = [((claddingDark >> 16) & 255) / 255, ((claddingDark >> 8) & 255) / 255, (claddingDark & 255) / 255];
-  const trimH = plan.trim ?? 0.07;
-  // half-ring tint: chassis, rocker, then paint
-  // nine half-ring points, bottom to top centre: chassis, rocker, the crisp top edge of the dark trim, then paint
-  const halfTint: Array<[number, number, number, number]> = [
-    [DARK[0], DARK[1], DARK[2], 0], [cl[0], cl[1], cl[2], 0.15], [cl[0], cl[1], cl[2], 0.15], [1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1],
-  ];
-  // which of the eight half-ring points each level of detail keeps
-  const keep = mb.detailed ? [0, 2, 3, 4, 5, 6, 7, 8] : mb.lod === 0 ? [0, 2, 3, 4, 6, 7, 8] : mb.lod === 1 ? [0, 2, 3, 6, 8] : [0, 3, 6, 8];
-  const tintHalf = keep.map((k) => halfTint[k]);
-  const ringTint = [...tintHalf, ...tintHalf.slice(0, -1).reverse()];
-  // a dark bumper valance: the lower edge of the nose and tail is shaded plastic, so the bumper belongs to the body
-  const valance = (z: number): number => plan.bumperF === 'chrome' && z > 0 || plan.bumperR === 'chrome' && z < 0 ? 0 : 0.11 * (1 - smooth(0.02, 0.4, Math.min(nz - z, z - tz)));
-  const rings: V3[][] = [];
-  for (const z of list) {
-    const hwz = widthAt(z), yTop = topAt(z), yb = under(z);
-    const ys = yTop - crown;
-    const dh = Math.max(mb.detailed ? 0.03 : 0.25, ys - yb);
-    const hb = hwz - 0.1;
-    const yMid = yb + dh * 0.5;
-    const trimTop = yb + (mb.detailed ? Math.min(trimH + valance(z), dh * .34) : trimH + valance(z));
-    const all: V3[] = [
-      [hb, yb, z], [hwz - 0.02, yb + 0.02, z], [hwz, trimTop - 0.012, z], [hwz, trimTop, z], [hwz, yMid, z], [hwz * 0.985, Math.max(yMid + 0.05, ys - dh * 0.14), z],
-      [hwz * 0.94, ys, z], [hwz * 0.6, yTop - crown * 0.25, z], [0, yTop, z],
-    ];
-    const half = keep.map((k) => all[k]);
-    const ring = [...half, ...half.slice(0, -1).reverse().map(([x, y, zz]) => [-x, y, zz] as V3)];
-    rings.push(ring);
-  }
-  if (plan.split) {
-    // two lofts sharing the ring at the split: the cab (front) in the car's paint, the body (rear) in its own colour
-    const k = list.findIndex((z) => z === splitZ);
-    const front = loftG(rings.slice(k), { tint: ringTint, closeLast: true, crease: 0.42 });
-    const rear = loftG(rings.slice(0, k + 1), { tint: ringTint, closeFirst: true, crease: 0.42 });
-    mb.add(front, [1, 1, 1], ZONE.PAINT, 1);
-    if (plan.split.color !== undefined) mb.add(rear, plan.split.color, plan.split.zone ?? ZONE.PANEL, 0); else mb.add(rear, [1, 1, 1], ZONE.PAINT, 1);
-  } else mb.add(loftG(rings, { tint: ringTint, closeFirst: true, closeLast: true, crease: 0.42 }), [1, 1, 1], ZONE.PAINT, 1);
-
-  // wheel-arch flares: a dark plastic ribbon round the arch edge (close range, or any range for a flared truck)
-  const archTrim = (side: number, zc: number) => {
-    if (mb.detailed) {
-      // Continuous stamped lip and an inner wheelhouse, including the shallow face over the tyre.
-      const rings: V3[][] = [];
-      for (let i=0; i<=archSteps; i++) {
-        const a=i*Math.PI/archSteps, dy=Math.sin(a), dz=Math.cos(a), y=r+dy*R, z=zc+dz*R;
-        const hw=widthAt(z), lip=plan.flare ? .049 : .024;
-        rings.push([[hw-.33,y,z],[hw+.006,y,z],[hw+.012,y+.011*dy,z+.011*dz],
-          [hw+.003,y+lip*dy,z+lip*dz]]);
-      }
-      // The first edge faces down into the wheel well and the last rolls back into the fender.
-      const liner = loftG(rings.reverse(), {closed:false, crease:.62});
-      mb.add(side < 0 ? mirrorX(liner) : liner, 0x373b3d, ZONE.PLASTIC);
-      return;
-    }
-    const n = mb.lod === 0 ? 10 : 6, pos: number[] = [];
-    const wd = plan.flare ? 0.075 : 0.03, x = side * (widthAt(zc) + 0.008);
-    const pts: number[][] = [];
-    for (let k = 0; k <= n; k++) {
-      const a = (k / n) * Math.PI, cz = Math.cos(a), cy = Math.sin(a);
-      pts.push([zc + cz * (R + 0.003), r + cy * (R + 0.003), zc + cz * (R + wd), r + cy * (R + wd)]);
-    }
-    for (let k = 0; k < n; k++) {
-      const a = pts[k], b = pts[k + 1];
-      const p = (z: number, y: number): V3 => [x + (plan.flare ? side * 0.028 * (0.5 + 0.5 * Math.sin(((k + 0.5) / n) * Math.PI)) : 0), y, z];
-      pos.push(...(side > 0 ? [...p(a[0], a[1]), ...p(b[0], b[1]), ...p(b[2], b[3]), ...p(a[0], a[1]), ...p(b[2], b[3]), ...p(a[2], a[3])]
-        : [...p(a[0], a[1]), ...p(b[2], b[3]), ...p(b[0], b[1]), ...p(a[0], a[1]), ...p(a[2], a[3]), ...p(b[2], b[3])]));
-    }
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals();
-    mb.add(g, 0x141516, ZONE.PLASTIC, 0);
-  };
-  if (plan.flare ? mb.lod <= 1 : close) for (const side of [1, -1]) for (const a of arches) archTrim(side, a.z);
-
-  // wheels (an axle beyond the hull, under a bed or a body, sits at the full body width)
-  for (const az of axleZs) for (const side of [1, -1]) {
-    const inside = az > tz + 0.3 && az < nz - 0.3;
-    const x = side * ((inside ? widthAt(az) : hwBase(az)) - w.tw / 2 - 0.035);
-    addWheel(mb, x, r, az, w, az === frontAxle);
-    if (w.dual && mb.lod < 2 && az !== frontAxle) addWheel(mb, x - side * (w.tw + 0.03), r, az, { ...w, style: w.style === 'mud' ? 'steel' : w.style }, false, true);
-  }
-
-  // --------------------------------------------------------------------------------------------------- greenhouse
-  const beltTop = topAt((cab.ws0 + cab.bl) / 2);
-  const pw = cab.pillarW ?? 0.075;
+function addRegularCab(mb: ModelBuilder, cab: CabPlan, beltTop: number, wsB: number, deckAt: number): void {
+  const close = mb.close, pw = cab.pillarW ?? 0.075;
   const bHW = cab.beltHW, rHW = cab.roofHW;
-  const roofAt = (z: number) => lerp(cab.y1, cab.y2, clamp((cab.ws1 - z) / (cab.ws1 - cab.rf1), 0, 1));
-  const deckAt = topAt(cab.bl);
+  const roofAt = (z: number) => lerp(cab.y1, cab.y2, clamp((cab.ws1-z)/(cab.ws1-cab.rf1),0,1));
   // roof panel
   const rf = (z: number): V3[] => { const y = roofAt(z), hwz = rHW + 0.012; return [[hwz, y - 0.04, z], [hwz, y, z], [0, y + 0.014, z], [-hwz, y, z], [-hwz, y - 0.04, z]]; };
   const roofRings = [rf(cab.ws1), rf((cab.ws1 + cab.rf1) / 2), rf(cab.rf1)];
@@ -271,7 +148,6 @@ export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
     }
   }
   // windshield and backlight
-  const wsB = topAt(cab.ws0);
   if (mb.detailed) {
     mb.add(quadG([-bHW,wsB-.065,cab.ws0-.035],[bHW,wsB-.065,cab.ws0-.035],
       [rHW,cab.y1-.002,cab.ws1-.055],[-rHW,cab.y1-.002,cab.ws1-.055]),0x34393c,ZONE.PLASTIC);
@@ -290,6 +166,158 @@ export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
     for (const k of [-1, 1]) mb.add(beamG([k * 0.05, wsB + 0.005, cab.ws0 - 0.05], [k * 0.5 - 0.02 * k, wsB + 0.1, cab.ws0 - 0.16], 0.014, 0.012), 0x0d0e0f, ZONE.PLASTIC, 0);
     mb.add(boxG(bHW * 1.55, 0.02, 0.09, 0, wsB + 0.006, cab.ws0 + 0.02), 0x0c0d0e, ZONE.PLASTIC, 0);
   }
+}
+
+export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
+  const { L, W, H } = mb;
+  const close = mb.close, near = mb.lod <= 1;
+  const touring = mb.detailed && plan.touringCab === true;
+  const w = plan.wheels, r = w.r;
+  const gap = plan.archGap ?? 0.055, R = r + gap;
+  const crown = plan.crown ?? 0.045;
+  const topAt = curve(plan.top);
+  const nz = plan.zNose ?? L / 2, tz = plan.zTail ?? -L / 2;
+  const hwBase = plan.hwAt ? curve(plan.hwAt) : () => plan.hw;
+  const axleZs = plan.axles ?? [plan.zR, plan.zF];
+  const frontAxle = Math.max(...axleZs);
+  // plan view: full width along the body, the corners rounded off over the last `rc` metres (a quarter-ellipse, not a ramp)
+  const widthAt = (z: number): number => {
+    const nt = plan.noseTaper ?? 0.16, tt = plan.tailTaper ?? 0.14, rc = plan.cornerR ?? 0.42;
+    const front = z > (nz + tz) / 2;
+    const u = front ? Math.max(0, (z - (nz - rc)) / rc) : Math.max(0, ((tz + rc) - z) / rc);
+    const k = front ? nt : tt;
+    return hwBase(z) * (1 - k * (1 - Math.sqrt(Math.max(0, 1 - u * u))));
+  };
+  const arches = axleZs.filter((z) => z > tz - R && z < nz + R).map((z) => ({ z, yc: r }));
+  const under = (z: number): number => {
+    let yb = plan.ride;
+    for (const a of arches) { const dz = z - a.z; if (Math.abs(dz) < R) yb = Math.max(yb, a.yc + Math.sqrt(R * R - dz * dz)); }
+    return yb;
+  };
+  // stations along the body: arch samples, the top-line control points, and a few near each end to round the plan view
+  const zs = new Set<number>();
+  const put = (z: number) => zs.add(Math.round(clamp(z, tz, nz) * 1000) / 1000);
+  const archSteps = touring ? 10 : mb.detailed ? 14 : mb.lod === 0 ? 6 : mb.lod === 1 ? 4 : 0;
+  for (const a of arches) { if (archSteps) for (let k = 0; k <= archSteps; k++) put(a.z + R * Math.cos((k / archSteps) * Math.PI)); else { put(a.z - R); put(a.z + R); } }
+  if (mb.lod < 2) for (const [z] of plan.top) put(z);
+  else for (const z of [plan.top[0][0], plan.top[plan.top.length - 1][0]]) put(z);
+  const endSteps = mb.lod === 0 ? [0, 0.06, 0.16, 0.34] : mb.lod === 1 ? [0, 0.1, 0.34] : [0];
+  for (const e of endSteps) { put(nz - e); put(tz + e); }
+  const cab = plan.cab;
+  for (const z of [cab.ws0, cab.bl]) put(z);
+  if (plan.split) put(plan.split.z);
+  let list = [...zs].sort((a, b) => a - b);
+  const minGap = mb.detailed ? 0.007 : mb.lod === 0 ? 0.05 : mb.lod === 1 ? 0.09 : 0.5;
+  const splitZ = plan.split ? Math.round(clamp(plan.split.z, tz, nz) * 1000) / 1000 : NaN;
+  list = list.filter((z, i) => i === 0 || i === list.length - 1 || z === splitZ || z - list[i - 1] >= minGap);
+
+  const claddingDark = plan.claddingColor ?? 0x18191b;
+  const cl = [((claddingDark >> 16) & 255) / 255, ((claddingDark >> 8) & 255) / 255, (claddingDark & 255) / 255];
+  const trimH = plan.trim ?? 0.07;
+  // half-ring tint: chassis, rocker, then paint
+  // nine half-ring points, bottom to top centre: chassis, rocker, the crisp top edge of the dark trim, then paint
+  const halfTint: Array<[number, number, number, number]> = [
+    [DARK[0], DARK[1], DARK[2], 0], [cl[0], cl[1], cl[2], 0.15], [cl[0], cl[1], cl[2], 0.15], [1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1],
+  ];
+  // which of the eight half-ring points each level of detail keeps
+  const keep = mb.detailed ? [0, 2, 3, 4, 5, 6, 7, 8] : mb.lod === 0 ? [0, 2, 3, 4, 6, 7, 8] : mb.lod === 1 ? [0, 2, 3, 6, 8] : [0, 3, 6, 8];
+  const tintHalf = keep.map((k) => halfTint[k]);
+  const ringTint = [...tintHalf, ...tintHalf.slice(0, -1).reverse()];
+  // a dark bumper valance: the lower edge of the nose and tail is shaded plastic, so the bumper belongs to the body
+  const valance = (z: number): number => plan.bumperF === 'chrome' && z > 0 || plan.bumperR === 'chrome' && z < 0 ? 0 : 0.11 * (1 - smooth(0.02, 0.4, Math.min(nz - z, z - tz)));
+  const rings: V3[][] = [];
+  const bodyWidth = (z: number, y: number): number => {
+    const h = clamp((y-plan.ride) / Math.max(.1,topAt(z)-crown-plan.ride),0,1);
+    let fender = 0;
+    for (const axle of axleZs) fender = Math.max(fender,1-smooth(.22,.94,Math.abs(axle-z)));
+    const hollow = smooth(.03,.38,h)*(1-smooth(.39,.75,h));
+    const shoulder = smooth(.80,1,h);
+    return widthAt(z)*(1-.077*shoulder) - .033*hollow + .016*fender*smooth(.30,.70,h)*(1-shoulder);
+  };
+  for (const z of list) {
+    const hwz = widthAt(z), yTop = topAt(z), yb = under(z);
+    const ys = yTop - crown;
+    const dh = Math.max(mb.detailed ? 0.03 : 0.25, ys - yb);
+    const hb = hwz - 0.1;
+    const yMid = yb + dh * 0.5;
+    const trimTop = yb + (mb.detailed ? Math.min(trimH + valance(z), dh * .34) : trimH + valance(z));
+    const all: V3[] = [
+      [hb, yb, z], [hwz - 0.02, yb + 0.02, z], [hwz, trimTop - 0.012, z], [hwz, trimTop, z], [hwz, yMid, z], [hwz * 0.985, Math.max(yMid + 0.05, ys - dh * 0.14), z],
+      [hwz * 0.94, ys, z], [hwz * 0.6, yTop - crown * 0.25, z], [0, yTop, z],
+    ];
+    if (touring) {
+      const hood = smooth(cab.ws0 - .08, cab.ws0 + .16, z) * (1 - smooth(nz - .16, nz, z));
+      const fender = Math.max(...axleZs.map(axle => 1 - smooth(.24, .91, Math.abs(axle - z))));
+      // The wheel opening clips a continuous stamped skin. Its cut does not lift
+      // the door's pressed shoulder or introduce a crease at either end of an arch.
+      const doorMid = Math.max(trimTop+.007,lerp(plan.ride,ys,.42));
+      const doorShoulder = Math.max(doorMid+.012,ys-.105);
+      all[3] = [bodyWidth(z,trimTop),trimTop,z];
+      all[4] = [bodyWidth(z,doorMid),doorMid,z];
+      all[5] = [bodyWidth(z,doorShoulder),doorShoulder,z];
+      all[6] = [hwz * .923, ys + .019*fender, z];
+      all[7] = [hwz * lerp(.62,.73,hood), yTop - crown*.21 + .036*hood, z];
+    }
+    const half = keep.map((k) => all[k]);
+    const ring = [...half, ...half.slice(0, -1).reverse().map(([x, y, zz]) => [-x, y, zz] as V3)];
+    rings.push(ring);
+  }
+  if (plan.split) {
+    // two lofts sharing the ring at the split: the cab (front) in the car's paint, the body (rear) in its own colour
+    const k = list.findIndex((z) => z === splitZ);
+    const front = loftG(rings.slice(k), { tint: ringTint, closeLast: true, crease: 0.42 });
+    const rear = loftG(rings.slice(0, k + 1), { tint: ringTint, closeFirst: true, crease: 0.42 });
+    mb.add(front, [1, 1, 1], ZONE.PAINT, 1);
+    if (plan.split.color !== undefined) mb.add(rear, plan.split.color, plan.split.zone ?? ZONE.PANEL, 0); else mb.add(rear, [1, 1, 1], ZONE.PAINT, 1);
+  } else if (touring) addFormedHull(mb, rings, ringTint, cab.ws0, bodyWidth);
+  else mb.add(loftG(rings, { tint: ringTint, closeFirst: true, closeLast: true, crease: .42 }), [1, 1, 1], ZONE.PAINT, 1);
+
+  // wheel-arch flares: a dark plastic ribbon round the arch edge (close range, or any range for a flared truck)
+  const archTrim = (side: number, zc: number) => {
+    if (mb.detailed) {
+      // Continuous stamped lip and an inner wheelhouse, including the shallow face over the tyre.
+      const rings: V3[][] = [];
+      const segments = touring ? 14 : archSteps;
+      for (let i=0; i<=segments; i++) {
+        const a=i*Math.PI/segments, dy=Math.sin(a), dz=Math.cos(a), y=r+dy*R, z=zc+dz*R;
+        const hw=widthAt(z), lip=plan.flare ? .049 : .024;
+        rings.push([[hw-.33,y,z],[hw+.006,y,z],[hw+.012,y+.011*dy,z+.011*dz],
+          [hw+.003,y+lip*dy,z+lip*dz]]);
+      }
+      // The first edge faces down into the wheel well and the last rolls back into the fender.
+      const liner = loftG(rings.reverse(), {closed:false, crease:.62});
+      mb.add(side < 0 ? mirrorX(liner) : liner, 0x373b3d, ZONE.PLASTIC);
+      return;
+    }
+    const n = mb.lod === 0 ? 10 : 6, pos: number[] = [];
+    const wd = plan.flare ? 0.075 : 0.03, x = side * (widthAt(zc) + 0.008);
+    const pts: number[][] = [];
+    for (let k = 0; k <= n; k++) {
+      const a = (k / n) * Math.PI, cz = Math.cos(a), cy = Math.sin(a);
+      pts.push([zc + cz * (R + 0.003), r + cy * (R + 0.003), zc + cz * (R + wd), r + cy * (R + wd)]);
+    }
+    for (let k = 0; k < n; k++) {
+      const a = pts[k], b = pts[k + 1];
+      const p = (z: number, y: number): V3 => [x + (plan.flare ? side * 0.028 * (0.5 + 0.5 * Math.sin(((k + 0.5) / n) * Math.PI)) : 0), y, z];
+      pos.push(...(side > 0 ? [...p(a[0], a[1]), ...p(b[0], b[1]), ...p(b[2], b[3]), ...p(a[0], a[1]), ...p(b[2], b[3]), ...p(a[2], a[3])]
+        : [...p(a[0], a[1]), ...p(b[2], b[3]), ...p(b[0], b[1]), ...p(a[0], a[1]), ...p(a[2], a[3]), ...p(b[2], b[3])]));
+    }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals();
+    mb.add(g, 0x141516, ZONE.PLASTIC, 0);
+  };
+  if (plan.flare ? mb.lod <= 1 : close) for (const side of [1, -1]) for (const a of arches) archTrim(side, a.z);
+
+  // wheels (an axle beyond the hull, under a bed or a body, sits at the full body width)
+  for (const az of axleZs) for (const side of [1, -1]) {
+    const inside = az > tz + 0.3 && az < nz - 0.3;
+    const x = side * ((inside ? widthAt(az) : hwBase(az)) - w.tw / 2 - 0.035);
+    addWheel(mb, x, r, az, w, az === frontAxle);
+    if (w.dual && mb.lod < 2 && az !== frontAxle) addWheel(mb, x - side * (w.tw + 0.03), r, az, { ...w, style: w.style === 'mud' ? 'steel' : w.style }, false, true);
+  }
+
+  const beltTop = topAt((cab.ws0 + cab.bl) / 2), bHW = cab.beltHW;
+  if (touring) addTouringCab(mb, cab, topAt);
+  else addRegularCab(mb, cab, beltTop, topAt(cab.ws0), topAt(cab.bl));
 
   // ------------------------------------------------------------------------------------------------ front and rear
   const noseTop = topAt(nz), tailTop = topAt(tz);
@@ -313,6 +341,10 @@ export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
   }
   // bumper strip / chrome / bull bar
   const bumperBar = (kind: string, sign: number) => {
+    if (touring) {
+      addTouringBumper(mb, widthAt(sign > 0 ? nz : tz), yLow, sign > 0 ? nz : tz, sign, kind === 'chrome');
+      return;
+    }
     const hwz = widthAt(nz) * 0.93;
     if (kind === 'chrome') mb.add(boxG(hwz * 2, 0.11, 0.09, 0, yLow + 0.16, sign * (nz - 0.005)), 0xb9bec2, ZONE.CHROME, 0);
     else if (kind === 'black' || (kind === 'bull' && sign > 0)) mb.add(boxG(hwz * 1.98, 0.14, 0.1, 0, yLow + 0.12, sign * (nz - 0.01)), 0x141516, ZONE.PLASTIC, 0);
@@ -334,8 +366,9 @@ export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
     const gw = widthAt(nz) * (gh === 'wide' ? 0.86 : gh === 'tall' ? 0.62 : gh === 'vw' ? 0.34 : 0.56);
     grilleEdge = gw;
     const zz = nz + 0.004;
-    mb.add(quadG([-gw, gy0, zz], [gw, gy0, zz], [gw, gy1, zz], [-gw, gy1, zz], tileUv('grille')), 0x111213, ZONE.DECAL, 0);
-    if (close) {
+    if (touring) addTouringGrille(mb, gw, gy0, gy1, zz);
+    else mb.add(quadG([-gw, gy0, zz], [gw, gy0, zz], [gw, gy1, zz], [-gw, gy1, zz], tileUv('grille')), 0x111213, ZONE.DECAL, 0);
+    if (close && !touring) {
       mb.add(boxG(gw * 2 + 0.04, 0.03, 0.03, 0, gy1 + 0.015, zz), 0x9aa1a6, ZONE.CHROME, 0);
       mb.add(boxG(gw * 0.3, 0.05, 0.03, 0, (gy0 + gy1) / 2, zz + 0.005), 0xb9bec2, ZONE.CHROME, 0); // badge
     }
@@ -410,7 +443,9 @@ export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
   if (close) {
     if (!plan.noRear) mb.add(boxG(0.62, 0.02, 0.02, 0, ph + 0.15, tz - 0.005), 0x101112, ZONE.PLASTIC, 0);
     // front plate
-    mb.add(quadG([-0.26, ph - 0.02, nz + 0.014], [0.26, ph - 0.02, nz + 0.014], [0.26, ph + 0.11, nz + 0.014], [-0.26, ph + 0.11, nz + 0.014], tileUv('plate')), 0xffffff, ZONE.DECAL, 0);
+    const plateY = touring ? yLow + .115 : ph;
+    const plateZ = nz + (touring ? .055 : .014);
+    mb.add(quadG([-0.26, plateY - 0.02, plateZ], [0.26, plateY - 0.02, plateZ], [0.26, plateY + 0.11, plateZ], [-0.26, plateY + 0.11, plateZ], tileUv('plate')), 0xffffff, ZONE.DECAL, 0);
   }
   // exhaust
   if ((plan.exhaust ?? 'single') !== 'none' && !plan.noRear) {
@@ -419,7 +454,8 @@ export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
   }
   // mirrors on stalks (one lump each at near range)
   const mir = plan.mirror ?? { y: beltTop + 0.13, z: cab.ws0 - 0.18 };
-  for (const s of [1, -1]) {
+  if (touring) addTouringMirrors(mb, bHW, mir.y, mir.z);
+  else for (const s of [1, -1]) {
     if (close) mb.add(boxG(0.14, 0.02, 0.05, s * (bHW + 0.06), mir.y - 0.05, mir.z), 0x121314, ZONE.PLASTIC, 0);
     mb.add(boxG(mir.big ? 0.05 : 0.075, mir.big ? 0.22 : 0.13, mir.big ? 0.17 : 0.15, s * (bHW + 0.13 + (mir.big ? 0.02 : 0)), mir.y, mir.z), 0xffffff, ZONE.PAINT, 0.9);
     if (close) {
@@ -453,7 +489,7 @@ export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
       const seam=(za:number,ya:number,zb:number,yb:number) => {
         const length=Math.hypot(zb-za,yb-ya);
         if(length<.001) return;
-        const dz=(ya-yb)*.004/length, dy=(zb-za)*.004/length, n=Math.ceil(length/.10);
+        const dz=(ya-yb)*.004/length, dy=(zb-za)*.004/length, n=Math.ceil(length/(touring ? .15 : .10));
         const p=(t:number,sign:number):V3 => {
           const z=lerp(za,zb,t)+sign*dz, y=lerp(ya,yb,t)+sign*dy;
           return [skin(z,y)+.0035,y,z];

@@ -30,6 +30,7 @@ export function roadDepression(segment: RSeg, distance: number): number {
 /** Rendering attributes sampled from roads in 3D, so a bridge keeps its own age and drainage. */
 export class RoadSurfaceState {
   readonly reflection = new RoadReflection();
+  fineDetail = false;
   readonly uniforms = {
     uRoadWet: { value: 0 },
     uRoadSky: { value: new THREE.Color(0x74899d) },
@@ -217,4 +218,63 @@ export function roadWearTexture(anisotropy: number): THREE.CanvasTexture {
     texture.anisotropy = anisotropy;
     return texture;
   } finally { Math.random = previousRandom; }
+}
+
+/** Two and a half metres of aggregate. RG hold signed slopes, B the colour
+ * variation and A a lower-frequency binder mask. Wrap the height samples
+ * before differencing so the normal field stays continuous across tiles. */
+export function roadAggregateTexture(anisotropy: number): THREE.DataTexture {
+  const side = 512, mask = side - 1, count = side * side;
+  const random = mulberry32(0x774eae);
+  const index = (x: number, y: number) => (x & mask) + side * (y & mask);
+  const height = new Float32Array(count);
+  const data = new Uint8ClampedArray(count * 4);
+  // Uneven crushed stone set into a finer matrix. The larger grains have
+  // flatter centres and a broken rim, and vary in reflectance independently.
+  for (let i = 0; i < count; i++) {
+    height[i] = random() * .28;
+    data[4 * i + 2] = 49 + random() * 104;
+  }
+  for (let n = 0; n < 30000; n++) {
+    const x = random() * side, y = random() * side;
+    const r = .65 + random() * 1.75, rise = .34 + random() * .65;
+    const value = 80 + random() * 164, skew = random() - .5;
+    for (let j = Math.ceil(y - r); j <= y + r; j++) {
+      const dy = j - y, cx = x + dy * skew;
+      for (let k = Math.ceil(cx - r); k <= cx + r; k++) {
+        const dx = k - cx, i = index(k, j);
+        const h = rise * Math.min(1, (1 - (dx * dx + dy * dy) / (r * r)) * 2.4);
+        if (h > height[i]) {
+          height[i] = h;
+          data[4 * i + 2] = value + (random() - .5) * 36;
+        }
+      }
+    }
+  }
+  const noise = Float32Array.from({ length: count }, () => random() - .5);
+  const layer = (x: number, y: number, period: number) => {
+    const size = side / period, i = Math.floor(x / period), j = Math.floor(y / period);
+    const u = x / period - i, v = y / period - j;
+    const tx = u * u * (3 - 2 * u), ty = v * v * (3 - 2 * v);
+    const row = (yy: number) => lerp(noise[yy * size + i], noise[yy * size + (i + 1) % size], tx);
+    return lerp(row(j), row((j + 1) % size), ty);
+  };
+  for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+    const k = 4 * index(x, y);
+    data[k] = 127.5 + 128 * (height[index(x - 1, y)] - height[index(x + 1, y)]);
+    data[k + 1] = 127.5 + 128 * (height[index(x, y - 1)] - height[index(x, y + 1)]);
+    data[k + 3] = 128 + 168 * layer(x, y, 64) + 88 * layer(x, y, 16) + 54 * layer(x, y, 4);
+  }
+  const previous = Math.random;
+  try {
+    Math.random = random;
+    const texture = new THREE.DataTexture(new Uint8Array(data.buffer), side, side);
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    texture.generateMipmaps = true;
+    texture.magFilter = THREE.LinearFilter;
+    texture.minFilter = THREE.LinearMipmapLinearFilter;
+    texture.anisotropy = Math.min(anisotropy, 8);
+    texture.needsUpdate = true;
+    return texture;
+  } finally { Math.random = previous; }
 }

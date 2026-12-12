@@ -3,11 +3,9 @@
 // (Zoned buildings, landmarks and billboards come from generator.ts, which has
 // its own atlas material; the two geometry formats can't share a batch.)
 import * as THREE from 'three';
-import { CELL, GLOW } from '../config';
-import { mulberry32 } from '../core/rng';
+import { GLOW } from '../config';
 import { bindAtmos, CLOUD_GLSL, cloudShadowChunk } from '../world/atmos';
 import { facadeTexture, loadSignFonts, SIGN_BASE, T } from './atlas';
-import { col, Kit } from './kit';
 import { FINISH_PARS, FINISH_VERTEX, finishTexture, shadeFinish, Finish } from '../art/surfaceDetail';
 import { bindLamps, LAMP_PARS, lampAdd } from '../world/nightLights';
 
@@ -134,88 +132,4 @@ export async function loadKitArt(): Promise<void> {
   facadeTexture();
 }
 
-/**
- * Reusable construction dressing for a footprint/height bucket. Kit geometry,
- * so it renders in the Kit batch (see sim/buildings.ts) with kitMaterial().
- */
-export function generateConstruction(widthCells: number, depthCells: number, height: number, seed: number): THREE.BufferGeometry {
-  const k = new Kit();
-  const r = mulberry32(seed * 3571 + widthCells * 101 + depthCells * 211);
-  const W = widthCells * CELL, D = depthCells * CELL;
-  const sw = Math.max(4, Math.min(W - 2.2, 22));
-  const sd = Math.max(4, Math.min(D - 2.2, 18));
-  const cz = -Math.max(0, D - sd) * 0.22;
-  const H = Math.max(4, height);
-  const steel = col(0x70787d);
-  const safety = col(0xe09a24);
-  const plank = col(0xb58a58);
-  const x0 = -sw / 2, x1 = sw / 2, z0 = cz - sd / 2, z1 = cz + sd / 2;
-
-  // The scaffold surrounds the base. Its standards end at the last working platform.
-  const scaffoldH = Math.min(H, 32);
-  for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]] as const)
-    k.box(x, z, 0.16, 0.16, 0, scaffoldH + 0.13, T.SOLID, steel, T.SOLID, steel, { ao: false });
-  const lifts = Math.max(2, Math.min(6, Math.ceil(H / 5)));
-  let prevY = 0;
-  for (let i = 0; i < lifts; i++) {
-    const y = ((i + 1) / lifts) * scaffoldH;
-    k.box(0, z1, sw, 0.13, y, y + 0.13, T.SOLID, steel, T.SOLID, steel, { ao: false });
-    k.box(0, z0, sw, 0.13, y, y + 0.13, T.SOLID, steel, T.SOLID, steel, { ao: false });
-    k.box(x0, cz, 0.13, sd, y, y + 0.13, T.SOLID, steel, T.SOLID, steel, { ao: false });
-    k.box(x1, cz, 0.13, sd, y, y + 0.13, T.SOLID, steel, T.SOLID, steel, { ao: false });
-    k.slab(x0, z1 - 0.42, x1, z1 + 0.42, y + 0.15, T.WOOD, plank);
-    if (i % 2 === 0) k.slab(x0, z0 - 0.42, x1, z0 + 0.42, y + 0.15, T.WOOD, plank);
-    // Alternating facade braces give the scaffold its unmistakable X rhythm.
-    if (i > 0) {
-      const flip = i % 2 ? 1 : -1;
-      k.tube([flip > 0 ? x0 : x1, prevY + 0.15, z1 + 0.1], [flip > 0 ? x1 : x0, y, z1 + 0.1], 0.055, 3, safety);
-      k.tube([flip > 0 ? x1 : x0, prevY + 0.15, z0 - 0.1], [flip > 0 ? x0 : x1, y, z0 - 0.1], 0.055, 3, safety);
-    }
-    prevY = y;
-  }
-
-  // Pallets and temporary barriers help short builds read as active sites.
-  for (let i = 0; i < 3; i++) {
-    const px = x0 + 1.2 + i * 1.8;
-    k.box(px, z1 + 0.9, 1.45, 0.8, 0, 0.18 + i * 0.09, T.WOOD, plank, T.WOOD, plank, { ao: false });
-  }
-  for (let i = 0; i < Math.max(2, Math.floor(sw / 4)); i++) {
-    const px = x0 + (i + 0.5) * (sw / Math.max(2, Math.floor(sw / 4)));
-    k.box(px, z1 + 1.55, 0.12, 0.12, 0, 1.1, T.SOLID, safety, null, undefined, { ao: false });
-  }
-
-  if (H >= 14) {
-    const mx = (r() < 0.5 ? -1 : 1) * (sw / 2 + 1.3);
-    const mz = z0 + 1.2;
-    const mastH = H + Math.min(12, H * 0.25) - 1.9; // the jib apex reaches the construction envelope
-    const direction = mx < 0 ? 1 : -1;
-    const chord = 0.60;
-    const mast = [[-chord, -chord], [chord, -chord], [0, chord]] as const;
-    const mastBays = Math.min(10, Math.ceil(mastH / 5));
-    for (let i = 0; i < mast.length; i++) {
-      const [ax, az] = mast[i], [bx, bz] = mast[(i + 1) % mast.length];
-      k.box(mx + ax, mz + az, 0.15, 0.15, 0, mastH, T.SOLID, safety, T.SOLID, safety, { ao: false });
-      for (let bay = 0; bay < mastBays; bay++) {
-        const flip = bay % 2 === 0;
-        k.tube([mx + (flip ? ax : bx), mastH * bay / mastBays, mz + (flip ? az : bz)],
-          [mx + (flip ? bx : ax), mastH * (bay + 1) / mastBays, mz + (flip ? bz : az)], 0.08, 3, safety);
-      }
-    }
-    const boom = Math.min(34, sw + 12);
-    k.box(mx + direction * boom * 0.22, mz, boom, 0.42, mastH - 0.12, mastH + 0.18, T.SOLID, safety, T.SOLID, safety, { ao: false });
-    const tip = mx + direction * boom * 0.72, tail = mx - direction * boom * 0.28;
-    const apex: [number, number, number] = [mx, mastH + 1.9, mz];
-    k.tube([tail, mastH + 0.12, mz], apex, 0.13, 4, safety);
-    k.tube(apex, [tip, mastH + 0.12, mz], 0.13, 4, safety);
-    for (const part of [0.23, 0.48, 0.72]) {
-      const near = mx + (tip - mx) * part;
-      k.tube([near, mastH + 1.9 * (1 - part), mz], [near + direction * 2.0, mastH + 0.12, mz], 0.07, 3, safety);
-    }
-    k.box(mx - direction * boom * 0.24, mz, 2.8, 1.1, mastH - 1, mastH, T.SOLID, col(0x555853), T.SOLID, steel, { ao: false });
-    k.box(mx + direction * 0.84, mz, 1.25, 1.14, mastH - 1.45, mastH - 0.14, T.GLASS, col(0x66787c), T.SOLID, safety, { ao: false });
-    const hookX = mx + direction * boom * 0.38;
-    k.tube([hookX, mastH, mz], [hookX, H * 0.55, mz], 0.035, 3, col(0x292b2d));
-    k.box(hookX, mz, 0.38, 0.38, H * 0.55 - 0.25, H * 0.55, T.SOLID, col(0x292b2d), T.SOLID, undefined, { ao: false });
-  }
-  return k.build();
-}
+export { generateConstruction } from './worksite';

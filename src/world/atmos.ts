@@ -69,6 +69,42 @@ export const ATMOS = {
   uWind: { value: 1 },
 };
 
+let relief: THREE.Data3DTexture | undefined;
+/** Filterable tile of billows at two physical scales. Only desktop clouds use this texture. */
+export function cloudRelief() {
+  if (relief) return relief;
+  const side = 48, data = new Uint8Array(side ** 3 * 2);
+  for (const [channel, cells] of [[0, 5], [1, 11]]) {
+    const rnd = mulberry32(5217 + channel), seeds = new Float32Array(cells ** 3 * 4);
+    for (let i = 0; i < seeds.length; i += 4) {
+      seeds[i] = rnd();
+      seeds[i + 1] = rnd();
+      seeds[i + 2] = rnd();
+      seeds[i + 3] = (.66 + .35 * rnd()) ** 2;
+    }
+    for (let z = 0; z < side; z++) for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+      const px = x * cells / side, py = y * cells / side, pz = z * cells / side;
+      const ix = Math.floor(px), iy = Math.floor(py), iz = Math.floor(pz);
+      let top = 0;
+      for (let k = -1; k <= 1; k++) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+        const cell = (((iz + k + cells) % cells) * cells + (iy + j + cells) % cells) * cells + (ix + i + cells) % cells;
+        const s = cell * 4;
+        const dx = px - ix - i - seeds[s], dy = py - iy - j - seeds[s + 1], dz = pz - iz - k - seeds[s + 2];
+        top = Math.max(top, seeds[s + 3] - dx * dx - dy * dy - dz * dz);
+      }
+      data[((z * side + y) * side + x) * 2 + channel] = Math.min(255, Math.round(255 * Math.sqrt(top)));
+    }
+  }
+  relief = new THREE.Data3DTexture(data, side, side, side);
+  relief.format = THREE.RGFormat;
+  relief.wrapS = relief.wrapT = relief.wrapR = THREE.RepeatWrapping;
+  relief.magFilter = THREE.LinearFilter;
+  relief.minFilter = THREE.LinearMipmapLinearFilter;
+  relief.generateMipmaps = true;
+  relief.needsUpdate = true;
+  return relief;
+}
+
 /** Cloud density at a world xz on the cloud deck, 0..1. */
 export const CLOUD_GLSL = /* glsl */ `
 uniform sampler2D uCloudTex;

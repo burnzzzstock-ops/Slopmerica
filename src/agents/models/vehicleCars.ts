@@ -82,6 +82,7 @@ car('hatchback.cross', 'hatchback', 'Crossover hatch', 0.45, derive(HATCH_PLAN, 
 
 // ------------------------------------------------------------------------------------------------------------------ SUVs
 export const SUV_PLAN: CarPlan = {
+  touringCab: true,
   wheels: W(0.375, 0.245, 0.6, 'star', 5),
   zF: 1.55, zR: -1.35, ride: 0.22, hw: 0.96, belt: 1.1, trim: 0.22, flare: true, cornerR: 0.4,
   top: [[-2.45, 1.05], [-2.38, 1.1], [-2.0, 1.11], [-1.0, 1.1], [0.75, 1.1], [1.2, 1.12], [1.7, 1.08], [2.2, 1.02], [2.45, 0.96]],

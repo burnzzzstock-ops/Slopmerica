@@ -282,7 +282,12 @@ function neonTower(g: GenCtx, b: Brand) {
   const shaft = towerShaft({ x0, x1, z0, z1 }, form);
   const { x0: tx0, x1: tx1, z0: tz0, z1: tz1 } = shaft;
   const H1 = podH + floors * fh * 0.7, H2 = podH + floors * fh;
-  const fac = FAC.neon(rng);
+  // One phase draw for every finish. Towers in the same block need not
+  // light the same floor or share a window grid, even on identical lots.
+  const finish = Math.imul(spec.seed, 0x9e3779b1) >>> 30;
+  const fac = finish === 0 ? FAC.officeBand(rng) : finish === 1 ? FAC.glassC(rng) :
+    FAC.neon(rng, finish === 2 ? 0xe2edff : 0xffebd6);
+  fac.floorPhase = (spec.seed >>> 5) & 7;
   block(g, tx0, tx1, tz0, tz1, podH, H1, fac, { roof: ROOF.flat() });
   const inset = Math.min(3, (legacy.x1 - legacy.x0) * 0.15);
   const original = { x0: legacy.x0 + inset, x1: legacy.x1 - inset, z0: legacy.z0 + inset, z1: legacy.z1 - inset };

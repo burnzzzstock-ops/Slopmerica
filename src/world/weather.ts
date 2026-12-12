@@ -29,6 +29,7 @@ export interface AtmosphereContext {
   trees: Trees;
   water: { mesh: THREE.Mesh; mat: THREE.ShaderMaterial };
   quality: Quality;
+  getQuality?: () => Quality['name'];
   mapId: MapId;
   climate?: WeatherClimate;
   /** The owning scene applies legacy override durations to its own clock. */
@@ -671,6 +672,8 @@ export class WeatherSystem {
 
   private skyLook(c: Look) {
     const env = this.ctx.env;
+    const quality = this.ctx.getQuality?.() ?? this.ctx.quality.name;
+    env.coastalAir = this.ctx.mapId === 'norcal' && (quality === 'high' || quality === 'ultra');
     env.overcast = c.overcast; env.fogMul = c.fog; env.smoke = c.smoke; env.haze = c.haze;
     env.whiteout = c.whiteout; env.mist = c.mist; env.mistHeight = c.mistH;
     env.precip = Math.min(1, Math.max(c.rain, c.snow) * 0.8); env.storm = c.storm;
@@ -680,7 +683,9 @@ export class WeatherSystem {
     const env = this.ctx.env, moonK = Math.min(1, env.moonLight / 0.9);
     this.cloudKey.copy(env.sunColor).multiplyScalar(1 - env.night * (1 - moonK) * 0.85);
     this.cloudKey.lerp(C_SODIUM, env.night * env.lightPollution * 0.6);
-    this.clouds.update(this.cloudKey, env.fog.color, env.night, Math.min(1, c.dark + env.night * (1 - moonK) * (1 - env.lightPollution) * 0.8), flash, env.sunElevation);
+    const quality = this.ctx.getQuality?.() ?? this.ctx.quality.name;
+    this.clouds.update(this.cloudKey, env.fog.color, env.night, Math.min(1, c.dark + env.night * (1 - moonK) * (1 - env.lightPollution) * 0.8),
+      flash, env.sunElevation, env.sunDirection, env.zenith, quality === 'high' || quality === 'ultra');
   }
 
   /** Draw a paused photo using the existing clouds, rain, fog and grade. The

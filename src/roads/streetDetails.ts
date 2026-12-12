@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { bindPropShadow } from '../render/propShadowLod';
+import { withVisualRandom } from '../render/visualRandom';
 import { lerp, locate, norm, sub, V2 } from '../core/math';
 import type { RoadNetwork, RSeg } from './network';
 import { carriageHalf, ROAD_TYPES } from './roadTypes';
@@ -40,6 +41,7 @@ interface TextPanel extends Placement {
   w: number;
   h: number;
   horizontal?: boolean;
+  rise?: number;
 }
 
 export type SignalAspect = 'red' | 'yellow' | 'green';
@@ -59,6 +61,39 @@ const frameAt = (seg: RSeg, d: number): Frame => {
 
 const yawAt = (f: Frame) => Math.atan2(f.t.x, f.t.z);
 const sideAt = (f: Frame) => ({ x: -f.t.z, z: f.t.x });
+const signalY = 5.64;
+const lenses = [signalY + .39, signalY, signalY - .39];
+
+/** One two-sided light box. Each face has its own half of the atlas so the
+ * message reads correctly both from the bus and from the sidewalk. */
+function shelterPanel() {
+  const geo = new THREE.BufferGeometry();
+  const positions: number[] = [], normals: number[] = [], uvs: number[] = [];
+  for (const side of [1, -1]) {
+    for (const [u, v] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+      positions.push(-.53 + side * .03, .72 + v * 1.48, (1 - 2 * u) * side * 1.31);
+      normals.push(side, 0, 0);
+      uvs.push(u, v * .5 + (side > 0 ? .5 : 0));
+    }
+  }
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+  return geo;
+}
+
+/** Road paint uses the driver's right and forward axes. Follow the slope
+ * along the length of the marking, including the opposite approach. */
+function roadPanel(seg: RSeg, d: number, direction: 1 | -1, w: number, h: number, text: string): TextPanel {
+  const f = frameAt(seg, d);
+  const a = frameAt(seg, Math.max(0, d - h / 2)), b = frameAt(seg, Math.min(seg.length, d + h / 2));
+  return {
+    x: f.p.x, y: Math.max(f.y, (a.y + b.y) / 2) + SURF_LIFT + .025, z: f.p.z,
+    yaw: yawAt(f) + (direction < 0 ? Math.PI : 0), rise: direction * (b.y - a.y),
+    w, h, text, kind: text === 'TURN' ? 'arrow' : 'road', horizontal: true,
+  };
+}
 const hash01 = (a: number, b: number) => {
   let h = Math.imul(a ^ 0x9e3779b9, 0x85ebca6b) ^ Math.imul(b + 17, 0xc2b2ae35);
   h ^= h >>> 16;
@@ -117,7 +152,9 @@ export class StreetDetails {
   private readonly red = new THREE.MeshStandardMaterial({ color: 0xa92821, roughness: 0.78 });
   private readonly yellow = new THREE.MeshStandardMaterial({ color: 0xd5961b, roughness: 0.72 });
   private readonly asphaltDark = new THREE.MeshBasicMaterial({ color: 0x171719, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -5 });
-  private readonly signalLight = new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, toneMapped: false });
+  // The controller supplies instanceColor. The lens geometry has no vertex
+  // colors, so requesting them here would multiply the lights by black.
+  private readonly signalLight = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
   private readonly wireMat = new THREE.LineBasicMaterial({ color: 0x252321, transparent: true, opacity: 0.78 });
 
   private readonly utilityPoleGeo: THREE.BufferGeometry;
@@ -130,15 +167,15 @@ export class StreetDetails {
   private readonly signPostGeo = new THREE.CylinderGeometry(0.045, 0.055, 2.3, 5).translate(0, 1.15, 0);
   private readonly stopSignGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.055, 8).rotateX(Math.PI / 2).translate(0, 2.35, 0);
   private readonly signalPoleGeo: THREE.BufferGeometry;
-  private readonly signalArmGeo = new THREE.BoxGeometry(1, 0.12, 0.12).translate(-0.5, 4.18, 0);
-  private readonly signalHeadGeo = new THREE.BoxGeometry(0.46, 1.18, 0.36).translate(0, 3.77, 0);
-  private readonly signalBulbGeo = new THREE.SphereGeometry(0.17, 8, 6).translate(0, 0, -0.21);
+  private readonly signalArmGeo = new THREE.BoxGeometry(1, 0.12, 0.12).translate(0.5, signalY + .39, 0);
+  private readonly signalHeadGeo: THREE.BufferGeometry = new THREE.BoxGeometry(.44, 1.22, .27).translate(0, signalY, 0);
+  private readonly signalBulbGeo = new THREE.CircleGeometry(.149, 12).rotateY(Math.PI).translate(0, 0, -.142);
   private readonly pedestrianHeadGeo = new THREE.BoxGeometry(0.46, 0.5, 0.22).translate(0, 2.75, 0);
-  private readonly pedestrianBulbGeo = new THREE.CircleGeometry(0.13, 8).translate(0, 2.75, -0.12);
+  private readonly pedestrianBulbGeo = new THREE.CircleGeometry(0.13, 8).rotateY(Math.PI).translate(0, 2.75, -0.12);
   private readonly hydrantGeo: THREE.BufferGeometry;
   private readonly mailboxGeo: THREE.BufferGeometry;
   private readonly shelterGeo: THREE.BufferGeometry;
-  private readonly adGeo = new THREE.PlaneGeometry(2.2, 1.35).rotateY(-Math.PI / 2).translate(-0.57, 1.25, 0);
+  private readonly adGeo = shelterPanel();
   private readonly adMat: THREE.MeshBasicMaterial;
 
   constructor() {
@@ -146,9 +183,17 @@ export class StreetDetails {
     const cap = new THREE.BoxGeometry(0.2, 0.2, 0.2).translate(0, 7.5, 0);
     this.utilityPoleGeo = mergeSimple([pole, cap]);
 
-    const signalPole = new THREE.CylinderGeometry(0.09, 0.12, 4.25, 6).translate(0, 2.125, 0);
+    const height = signalY + .52;
+    const signalPole = new THREE.CylinderGeometry(0.078, 0.135, height, 7).translate(0, height / 2, 0);
     this.signalPoleGeo = signalPole.toNonIndexed();
     signalPole.dispose();
+    // Visors and recessed round lenses replace three complete spheres. Keep
+    // the housing one instanced batch, even in a city with thousands of heads.
+    this.signalHeadGeo = withVisualRandom(() => mergeSimple([
+      this.signalHeadGeo,
+      ...lenses.map(y => new THREE.CylinderGeometry(.163, .176, .19, 8, 1, true, -1.8, 3.6)
+        .rotateX(-Math.PI / 2).translate(0, y, -.225)),
+    ]));
 
     const hydrantBody = new THREE.CylinderGeometry(0.15, 0.19, 0.62, 7).translate(0, 0.31, 0);
     const hydrantTop = new THREE.SphereGeometry(0.18, 7, 4).translate(0, 0.63, 0);
@@ -170,7 +215,7 @@ export class StreetDetails {
       new THREE.BoxGeometry(0.12, 0.58, 0.12).translate(0.18, 0.3, 0.82),
     ];
     this.shelterGeo = mergeSimple(shelterParts);
-    this.adMat = new THREE.MeshBasicMaterial({ map: this.makeAdTexture(), side: THREE.DoubleSide, toneMapped: false });
+    this.adMat = new THREE.MeshBasicMaterial({ map: this.makeAdTexture(), toneMapped: false });
     // the crosswalk lines and stop bars are painted on the road, so they take the street lamps' pools like the zebra strip does
     // (unlit they showed up blue in the moonlight beside it)
     litByLamps(this.white);
@@ -261,9 +306,11 @@ export class StreetDetails {
           hydrants.push({ x: f.p.x + r.x * off * side, y: f.y + edgeLift(t, off), z: f.p.z + r.z * off * side, yaw: yawAt(f) });
         }
         // (driveway aprons are part of the road mesh now: the curb ramps down where segDriveways says)
-        // A sparse shelter cadence reads as transit infrastructure without a route simulation.
-        if (seg.length > 125 && (t.id === 'twoLane' || t.centerTurn)) {
-          for (let d = s0 + 62 + (seg.id % 3) * 18; d < s1 - 34; d += 220) {
+        // A long avenue can consist entirely of short downtown blocks.
+        const block = t.centerTurn && seg.length <= 125 && seg.id % 4 === 0 && s1 - s0 >= 56;
+        if (block || (seg.length > 125 && (t.id === 'twoLane' || t.centerTurn))) {
+          const first = block ? (s0 + s1) * .5 - 6 : s0 + 62 + (seg.id % 3) * 18;
+          for (let d = first; d < s1 - (block ? 18 : 34); d += 220) {
             const f = frameAt(seg, d), r = sideAt(f), side = (seg.id & 1) ? 1 : -1;
             const off = carriageHalf(t) + Math.max(0.7, t.sidewalk * 0.58);
             const p = { x: f.p.x + r.x * off * side, y: f.y + WALK_TOP, z: f.p.z + r.z * off * side, yaw: yawAt(f) + (side < 0 ? Math.PI : 0) };
@@ -307,8 +354,11 @@ export class StreetDetails {
       }
 
       if (t.id === 'twoLane' && seg.length > 78 && seg.id % 4 === 0) {
-        const f = frameAt(seg, seg.length * 0.5);
-        textPanels.push({ x: f.p.x, y: f.y + 0.108, z: f.p.z, yaw: yawAt(f), w: 3.1, h: 5.4, text: seg.id % 8 === 0 ? 'SCHOOL' : 'SLOW', kind: 'road', horizontal: true });
+        const panel = roadPanel(seg, seg.length * .5, 1, 2.9, 5.4, seg.id % 8 === 0 ? 'SCHOOL' : 'SLOW');
+        const r = sideAt(frameAt(seg, seg.length * .5));
+        panel.x += r.x * t.laneW * .5;
+        panel.z += r.z * t.laneW * .5;
+        textPanels.push(panel);
       }
     }
 
@@ -344,7 +394,8 @@ export class StreetDetails {
             crosswalks.push({ x: f.p.x, y: lift(d, f, 0.105), z: f.p.z, yaw: yawAt(f), sx: paint.half * 2, sz: (ZEBRA_EDGE - 0.02) / 0.34 });
           }
         }
-        if (segs.length < 3) continue;
+        // Keep both crosswalks. A one-way street has only one approaching end.
+        if (segs.length < 3 || (t.oneWay && atA)) continue;
         // (a sign or signal post stands 3.6 m past the sim's trim as before, but no more than 2.5 m behind the stop bar, and
         // never on the corner slab: the bar now sits nearer the junction than the old fixed offset put it)
         const postD = Math.max(renderTrim + 0.6, Math.min(Math.abs(base - (atA ? 0 : seg.length)) + 3.6, paint.bar + 2.5));
@@ -353,34 +404,29 @@ export class StreetDetails {
         const approachSide = atA ? -1 : 1;
         const barFrame = frameAt(seg, at(paint.bar));
         const barSide = sideAt(barFrame), ch = carriageHalf(t);
+        const approachCentre = t.oneWay ? 0 : approachSide * ch * .5;
         crosswalks.push({
-          x: barFrame.p.x + barSide.x * approachSide * ch * 0.5,
+          x: barFrame.p.x + barSide.x * approachCentre,
           y: lift(paint.bar, barFrame, 0.108),
-          z: barFrame.p.z + barSide.z * approachSide * ch * 0.5,
-          yaw: yawAt(barFrame), sx: Math.max(1, ch - 0.35), sz: 1.1,
+          z: barFrame.p.z + barSide.z * approachCentre,
+          yaw: yawAt(barFrame), sx: Math.max(1, (t.oneWay ? 2 : 1) * ch - .35), sz: 1.1,
         });
-        if (t.centerTurn) {
-          const arrowFrame = frameAt(seg, Math.max(0, Math.min(seg.length, base + dir * 11)));
-          textPanels.push({
-            x: arrowFrame.p.x, y: arrowFrame.y + 0.108, z: arrowFrame.p.z,
-            yaw: yawAt(arrowFrame) + (atA ? Math.PI : 0), w: 2.2, h: 4.5,
-            text: 'TURN', kind: 'arrow', horizontal: true,
-          });
-        }
+        if (t.centerTurn && seg.length - seg.trimA - seg.trimB > 28)
+          textPanels.push(roadPanel(seg, base + dir * 11, atA ? -1 : 1, 2.55, 4.5, 'TURN'));
         const off = t.width / 2 + 0.45;
         const x = f.p.x + r.x * off * approachSide;
         const z = f.p.z + r.z * off * approachSide;
         const yaw = yawAt(f) + (atA ? Math.PI : 0);
         if (signalized) {
-          const armLength = Math.max(2.6, ch * 0.78 + 0.45);
+          const armLength = off - (ch - t.lanesPerDir * t.laneW * .5);
           const p: SignalPlacement = { x, y: f.y + edgeLift(t, off), z, yaw, nodeId: node.id, segId: seg.id };
           signalPoles.push(p);
           signalArms.push({ ...p, sx: armLength });
-          const head = { ...p, x: x - Math.cos(yaw) * armLength, z: z + Math.sin(yaw) * armLength };
+          const head = { ...p, x: x + Math.cos(yaw) * armLength, z: z - Math.sin(yaw) * armLength };
           signalHeads.push(head);
           this.signalPlacements.push(head);
-          for (const height of [4.16, 3.77, 3.38]) signalBulbPlacements.push({ ...head, y: head.y + height });
-          const walk = { ...p, yaw: yaw + Math.PI / 2 };
+          for (const height of lenses) signalBulbPlacements.push({ ...head, y: head.y + height });
+          const walk = { ...p, yaw: yaw - Math.PI / 2 };
           pedestrianHeads.push(walk);
           pedestrianPlacements.push(walk);
         } else {
@@ -399,11 +445,11 @@ export class StreetDetails {
         const f = frameAt(anchor, Math.max(0, Math.min(anchor.length, base + (atA ? 1 : -1) * 5)));
         const r = sideAt(f), off = ROAD_TYPES[anchor.type].width / 2 + 0.75;
         const pole = { x: f.p.x + r.x * off, y: f.y + edgeLift(ROAD_TYPES[anchor.type], off), z: f.p.z + r.z * off, yaw: yawAt(f) };
-        signPosts.push(pole);
+        signPosts.push({ ...pole, sy: 2.74 / 2.3 });
         for (let i = 0; i < named.length; i++) {
           const road = named[i];
-          const rf = frameAt(road, road.length * 0.5);
-          textPanels.push({ ...pole, y: pole.y + 2.22 + i * 0.43, yaw: yawAt(rf), w: 3.15, h: 0.36, text: road.name, kind: 'street' });
+          const rf = frameAt(road, road.a === node.id ? 0 : road.length);
+          textPanels.push({ ...pole, y: pole.y + 2.22 + i * 0.43, yaw: Math.PI / 2 - yawAt(rf), w: 3.15, h: 0.36, text: road.name, kind: 'street' });
         }
       }
     }
@@ -417,7 +463,8 @@ export class StreetDetails {
       const f = frameAt(seg, d), r = sideAt(f), off = t.width / 2 + 0.7;
       const p = { x: f.p.x + r.x * off, y: f.y + edgeLift(t, off), z: f.p.z + r.z * off, yaw: yawAt(f) };
       signPosts.push(p);
-      textPanels.push({ ...p, y: p.y + 1.92, w: 0.56, h: 0.78, text: String(Math.round((t.speed * 2.237) / 5) * 5), kind: 'speed' });
+      textPanels.push({ ...p, x: p.x - f.t.x * .06, z: p.z - f.t.z * .06, yaw: Math.PI - yawAt(f),
+        y: p.y + 1.92, w: 0.56, h: 0.78, text: String(Math.round((t.speed * 2.237) / 5) * 5), kind: 'speed' });
     }
 
     this.addInstances(this.utilityPoleGeo, this.wood, utilityPoles, true);
@@ -476,32 +523,41 @@ export class StreetDetails {
 
   private makeAdTexture() {
     const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 512;
+    canvas.width = 768;
+    canvas.height = 864;
     const ctx = canvas.getContext('2d')!;
-    const grad = ctx.createLinearGradient(0, 0, 256, 512);
-    grad.addColorStop(0, '#ffb000');
-    grad.addColorStop(0.52, '#ef3c23');
-    grad.addColorStop(1, '#6f176d');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 256, 512);
-    ctx.strokeStyle = '#ffe85a';
-    ctx.lineWidth = 14;
-    ctx.strokeRect(12, 12, 232, 488);
-    ctx.fillStyle = '#fff7df';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.font = '900 68px Arial Black, sans-serif';
-    ctx.fillText('SLOP', 128, 180);
-    ctx.font = '900 31px Arial Black, sans-serif';
-    ctx.fillText('MORE NOW', 128, 242);
-    ctx.font = '700 21px Arial, sans-serif';
-    ctx.fillText('ZERO WAIT', 128, 310);
-    ctx.fillText('ZERO REGRETS*', 128, 342);
-    ctx.font = '13px Arial, sans-serif';
-    ctx.fillText('*regrets sold separately', 128, 464);
+    const ink = '#122639', paper = '#f4e8cd', orange = '#ec552d';
+    const label = (text: string, x: number, y: number, size: number, color: string, width: number) => {
+      ctx.fillStyle = color;
+      ctx.font = `900 ${size}px Arial Black, Arial, sans-serif`;
+      ctx.fillText(text, x, y, width);
+    };
+    for (let i = 0; i < 2; i++) {
+      ctx.save();
+      ctx.translate(0, i * 432);
+      ctx.fillStyle = '#292e30'; ctx.fillRect(0, 0, 768, 432);
+      ctx.fillStyle = i ? paper : ink; ctx.fillRect(12, 12, 744, 408);
+      const type = i ? ink : paper;
+      // A WPA-style sun, skyline and one very optimistic dotted itinerary.
+      ctx.fillStyle = orange; ctx.beginPath(); ctx.arc(611, 206, 116, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = type;
+      for (let j = 0; j < 12; j++) {
+        const h = 35 + hash01(j, 34) * 105;
+        ctx.fillRect(478 + 21 * j, 335 - h, 21, h);
+      }
+      ctx.strokeStyle = type; ctx.lineWidth = 6; ctx.setLineDash([10, 10]);
+      ctx.beginPath(); ctx.moveTo(462, 268); ctx.quadraticCurveTo(560, 25, 718, 62); ctx.stroke();
+      ctx.fillStyle = type; ctx.beginPath(); ctx.arc(718, 62, 12, 0, Math.PI * 2); ctx.fill();
+      label('SLOP CANNON    /    EXPRESS', 42, 68, 24, type, 393);
+      label(i ? 'ONE WAY.' : 'NONSTOP*', 37, 198, 103, type, 420);
+      label(i ? 'BY DESIGN.' : 'DOWNTOWN', 40, 287, 80, type, 397);
+      ctx.fillStyle = orange; ctx.fillRect(12, 349, 744, 71);
+      label(i ? 'RETURN TRIP SOLD SEPARATELY.  VERY SEPARATELY.' : '* STOPS EVENTUALLY.', 41, 398, 36, ink, 684);
+      ctx.restore();
+    }
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
     return texture;
   }
 
@@ -536,7 +592,7 @@ export class StreetDetails {
         const name = p.text.toUpperCase();
         let size = 38;
         do { ctx.font = `800 ${size--}px Arial, sans-serif`; } while (size > 19 && ctx.measureText(name).width > cellW - 22);
-        ctx.fillText(name, cellW / 2, cellH / 2 + 1);
+        ctx.fillText(name, cellW / 2, cellH / 2 + 1, cellW - 22);
       } else if (p.kind === 'speed') {
         ctx.fillStyle = '#f7f6ee';
         ctx.fillRect(38, 3, cellW - 76, cellH - 6);
@@ -571,15 +627,16 @@ export class StreetDetails {
       const slot = slots.get(`${p.kind}:${p.text}`);
       if (!slot) continue;
       const c = Math.cos(p.yaw), s = Math.sin(p.yaw);
-      const xx = { x: c, z: s }, zz = { x: -s, z: c };
+      const xx = { x: p.horizontal ? -c : c, z: s }, zz = { x: p.horizontal ? s : -s, z: c };
+      const dy = (p.rise ?? 0) * .5;
       const hw = p.w / 2, hh = p.h / 2;
       const base = pos.length / 3;
       const corners = p.horizontal
         ? [
-            [p.x - xx.x * hw - zz.x * hh, p.y, p.z - xx.z * hw - zz.z * hh],
-            [p.x + xx.x * hw - zz.x * hh, p.y, p.z + xx.z * hw - zz.z * hh],
-            [p.x + xx.x * hw + zz.x * hh, p.y, p.z + xx.z * hw + zz.z * hh],
-            [p.x - xx.x * hw + zz.x * hh, p.y, p.z - xx.z * hw + zz.z * hh],
+            [p.x - xx.x * hw - zz.x * hh, p.y - dy, p.z - xx.z * hw - zz.z * hh],
+            [p.x + xx.x * hw - zz.x * hh, p.y - dy, p.z + xx.z * hw - zz.z * hh],
+            [p.x + xx.x * hw + zz.x * hh, p.y + dy, p.z + xx.z * hw + zz.z * hh],
+            [p.x - xx.x * hw + zz.x * hh, p.y + dy, p.z - xx.z * hw + zz.z * hh],
           ]
         : [
             [p.x - xx.x * hw, p.y - hh, p.z - xx.z * hw],
@@ -594,21 +651,17 @@ export class StreetDetails {
       const u0 = slot.x / canvas.width, u1 = (slot.x + cellW) / canvas.width;
       const v0 = 1 - (slot.y + cellH) / canvas.height, v1 = 1 - slot.y / canvas.height;
       uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
-      if (p.horizontal) {
-        idx.push(base, base + 2, base + 1, base, base + 3, base + 2);
-      } else {
-        idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-        if (p.kind === 'street') {
-          // Each face has its own upright UVs. A DoubleSide quad shows the
-          // front's lettering backwards when approached from the other street.
-          for (const q of corners) {
-            pos.push(q[0], q[1], q[2]);
-            nor.push(-zz.x, 0, -zz.z);
-          }
-          uv.push(u1, v0, u0, v0, u0, v1, u1, v1);
-          const back = base + 4;
-          idx.push(back, back + 2, back + 1, back, back + 3, back + 2);
+      idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      if (p.kind === 'street') {
+        // Each face has its own upright UVs. A DoubleSide quad shows the
+        // front's lettering backwards when approached from the other street.
+        for (const q of corners) {
+          pos.push(q[0], q[1], q[2]);
+          nor.push(-zz.x, 0, -zz.z);
         }
+        uv.push(u1, v0, u0, v0, u0, v1, u1, v1);
+        const back = base + 4;
+        idx.push(back, back + 2, back + 1, back, back + 3, back + 2);
       }
     }
     const geometry = new THREE.BufferGeometry();
@@ -619,7 +672,10 @@ export class StreetDetails {
     geometry.computeBoundingSphere();
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
-    const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, alphaTest: 0.22, side: THREE.FrontSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, toneMapped: false });
+    texture.anisotropy = 8;
+    // Paint and sign faces are cutouts. The transparent pass was blending
+    // distant street names through the arrow on the approaching lane.
+    const material = new THREE.MeshBasicMaterial({ map: texture, alphaTest: .42, side: THREE.FrontSide, polygonOffset: true, polygonOffsetFactor: -6, toneMapped: false });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.renderOrder = 5;
     mesh.userData.ownedStreetDetail = true;

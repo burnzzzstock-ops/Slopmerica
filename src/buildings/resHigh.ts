@@ -5,6 +5,7 @@ import { M, S, rgb, WHITE, mulRGB } from './mesh';
 import { GenCtx, lotPad, parkingLot, dumpster, tree, shrub, car, monumentSign, wallSign, acUnit, mats, patch, fence } from './props';
 import { FAC, FLOOR, WALL, ROOF, block, roofJunk, balconies, neonBlade, capFloors } from './blocks';
 import { towerForm, towerShaft, towerPodium, setback, fitPlate, shoulderHeight } from './towerForm';
+import { penthousePlate, penthouseWalls, residentialTop, roofRim } from './residentialTop';
 
 function aptName(g: GenCtx) {
   const i = g.rng.int(0, APT_NAMES.length - 1);
@@ -135,20 +136,35 @@ function tower(g: GenCtx) {
   const phase = base.ph ?? 0;
   const brick = form.kind === 0 || form.kind === 4;
   const rooms = brick ? FAC.brickLoft(phase) : form.kind === 1 || form.kind === 3 ? FAC.loggia(phase) : base;
-  const end = brick ? FAC.aptBrick(undefined, 0xddd2c7) : form.kind === 3 ? FAC.midrise(undefined, 0xd7deda) : rooms;
+  // Turn the corner with a second skin. Long slab ends get recessed loggias,
+  // shorter ends get tightly spaced glazing or a solid precast return.
+  const end = brick ? FAC.aptBrick(undefined, 0xddd2c7)
+    : form.kind === 2 ? { ...FAC.loggia(phase), c: rgb(0xbbc8cc) }
+    : form.kind === 3 || form.kind === 5 ? FAC.midrise(undefined, 0xd7deda) : rooms;
   const original = { x0: tx0, x1: tx1, z0: tz0, z1: tz1 };
   const shaft = towerShaft({ x0, x1, z0: zb, z1: zf }, form);
   // A rear terrace preserves the full-height front balcony stack on the masonry type.
   const terrace = Math.min((shaft.z1 - shaft.z0) * (brick ? .36 : .26), 4.5);
   const crown = glass ? setback(shaft, form, brick ? 1.45 : 1) : { ...shaft, z0: shaft.z0 + terrace };
   const shoulder = P + Math.round(floors * shoulderHeight(form)) * fh;
-  const cap = S('plain', brick ? 0xaca59a : 0xd8d4c6);
-  block(g, shaft.x0, shaft.x1, shaft.z0, shaft.z1, P, shoulder, rooms, { flank: end });
-  block(g, crown.x0, crown.x1, crown.z0, crown.z1, shoulder, H, rooms, { flank: end, parapet: 1.2, cap });
+  const cap = S('plain', brick ? 0xaca59a : 0x738381);
+  // A final setback must clear the top projecting balcony below it.
+  const upper = H - (2 + form.kind % 3) * fh;
+  const step = upper >= shoulder + fh && (glass || upper >= P + 15 * fh)
+    && Math.max(crown.x1 - crown.x0, crown.z1 - crown.z0) >= 7
+    && Math.min(crown.x1 - crown.x0, crown.z1 - crown.z0) >= 3.7;
+  const roof = step ? penthousePlate(crown, form.kind) : crown;
+  const deck = S('flatRoof', 0xc5bdb4);
+  block(g, shaft.x0, shaft.x1, shaft.z0, shaft.z1, P, shoulder, rooms, { flank: end, roof: deck });
+  block(g, crown.x0, crown.x1, crown.z0, crown.z1, shoulder, step ? upper : H, rooms, { flank: end, roof: step ? deck : null });
+  if (step) {
+    roofRim(mb, crown, upper, cap);
+    penthouseWalls(mb, roof, upper, H, phase, form.kind);
+  }
   if (brick) {
     // The stair enclosure projects from the rear on both sides of the roof terrace.
     const pier = S('metalPanel', 0x777d77);
-    for (const [plate, foot, head] of [[shaft, P, shoulder], [crown, shoulder, H + 1.2]] as const) {
+    for (const [plate, foot, head] of [[shaft, P, shoulder], [crown, shoulder, step ? upper : H]] as const) {
       const w = plate.x1 - plate.x0, x = plate.x0 + w * .21;
       mb.box(x - w * .075, x + w * .075, foot, head, plate.z0 - .4, plate.z0 + .02,
         { side: pier, b: S('grille', 0x727871), f: null, top: cap });
@@ -162,9 +178,8 @@ function tower(g: GenCtx) {
   if (!glass) balconies(g, tx0 + 0.2, tx1 - 0.2, tz1, P + fh, Math.min(floors - 1, 14), fh * 1, 3.2, { rail: M('plain', 2, 2, 0x9fb8c4, { ao: false }), depth: 1.2, every: 2 });
   if (!glass) mb.pop();
   // mechanical penthouse + crown
-  fitPlate(mb, original, crown);
-  mb.boxC(0, (tz0 + tz1) / 2, tw * (form.kind === 3 ? 0.72 : 0.5), td * (form.kind === 3 ? 0.32 : 0.5), H, 4, { side: M('grille', 4, 4, 0x9a9690), top: ROOF.flat() });
-  if (rng.chance(0.5)) mb.box(tx0, tx1, H + 1.2, H + 2.2, tz0, tz1, { side: S('plain', 0xe8e4dc), top: null });
+  residentialTop(mb, roof, H, form.kind, phase, rng.chance(0.5));
+  fitPlate(mb, original, roof);
   roofJunk(g, tx0, tx1, tz0, tz1, H, 0.4, { masts: 2 });
   mb.pop();
   mb.decal('+z', 0, P - 1.4, zf + 0.25, Math.min(10, W * 0.5), 1.1, S('apt:' + rng.int(0, APT_NAMES.length - 1)), 0.05);

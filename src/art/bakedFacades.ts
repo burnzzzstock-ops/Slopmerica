@@ -1,0 +1,37 @@
+import dayUrl from './storefront/day.webp';
+import nightUrl from './storefront/night.webp';
+import hvacUrl from './bakes/hvac-deck.webp';
+
+const urls = { day: dayUrl, night: nightUrl, hvac: hvacUrl };
+type Bake = keyof typeof urls;
+const images: Partial<Record<Bake, HTMLImageElement>> = {};
+
+/** Decode once for the shared building atlas. Each tile includes a painted fallback. */
+export async function loadBakedFacades() {
+  await Promise.all((Object.keys(urls) as Bake[]).map(async (layer) => {
+    const image = new Image();
+    image.src = urls[layer];
+    try {
+      await image.decode();
+      images[layer] = image;
+    } catch {
+      // A card that fails to decode leaves its existing painter active.
+    }
+  }));
+}
+
+/** The jambs hide portions of one continuous room across both four-metre bays. */
+export function paintShopInterior(ctx: CanvasRenderingContext2D, x: number, emissive: boolean) {
+  const image = emissive ? images.night : images.day;
+  if (!image) return;
+  ctx.save();
+  ctx.globalAlpha = emissive ? 0.93 : 0.76;
+  ctx.drawImage(image, x + 14, 0, 228, 200, x + 14, 40, 228, 200);
+  ctx.restore();
+}
+
+export function drawHvacDeck(ctx: CanvasRenderingContext2D, w: number, h: number): boolean {
+  if (!images.hvac) return false;
+  ctx.drawImage(images.hvac, 0, 0, w, h);
+  return true;
+}

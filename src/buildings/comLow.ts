@@ -240,7 +240,8 @@ function strip(g: GenCtx) {
   for (let i = 0; i < n; i++) {
     const a = x0 + i * uw, c = a + uw;
     const vacant = tenants[i] === 'vacant';
-    mb.poly([[a, 0, bz1], [c, 0, bz1], [c, 4, bz1], [a, 4, bz1]], vacant ? M('storefront', 8, 4, 0x8a8a8a, { bays: 2, floors: 1 }) : FAC.storefront(rng));
+    const front = vacant ? M('rollup', 8, 4, 0xc6c4be, { bays: 2, floors: 1 }) : FAC.storefront(rng);
+    mb.poly([[a, 0, bz1], [c, 0, bz1], [c, 4, bz1], [a, 4, bz1]], front);
     mb.poly([[a, 4, bz1], [c, 4, bz1], [c, h, bz1], [a, h, bz1]], wall);
     if (vacant) mb.decal('+z', (a + c) / 2, 1.6, bz1, 2.2, 0.8, S('forLease'));
     // divider pilaster

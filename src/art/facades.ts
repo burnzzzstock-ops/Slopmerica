@@ -2,6 +2,7 @@
 // small emissive bits. Scale notes (meters per tile) live next to each tile;
 // the building generators use the same numbers (see buildings/mats.ts).
 import { defTile, Layer } from './atlas';
+import { drawHvacDeck, paintShopInterior } from './bakedFacades';
 import { Ctx, rngFor, speckle, grime, rr, circle, ellipse, stripes, drawText, textFit, linesFit, F, mix, shade, star, gradV } from './draw';
 import type { Rng } from '../core/rng';
 
@@ -1196,8 +1197,16 @@ export function registerFacades() {
         c.fillRect(x + 14, 40, 228, 200);
         c.fillStyle = 'rgba(0,0,0,0.55)';
         for (let k = 0; k < 3; k++) c.fillRect(x + 20, 118 + k * 36, 216, 14);
+        paintShopInterior(c, x, true);
         c.fillStyle = '#000';
         c.fillRect(x + 125, 40, 6, 200);
+        if (door) {
+          c.fillRect(x + 150, 90, 4, 150);
+          c.fillRect(x + 212, 90, 4, 150);
+          c.fillRect(x + 150, 90, 66, 4);
+        } else {
+          c.fillRect(x + 40, 110, 64, 64);
+        }
         continue;
       }
       rw.float();
@@ -1214,6 +1223,7 @@ export function registerFacades() {
       // shelves inside
       c.fillStyle = 'rgba(200,190,160,0.18)';
       for (let k = 0; k < 3; k++) c.fillRect(x + 20, 120 + k * 36, 216, 6);
+      paintShopInterior(c, x, false);
       c.fillStyle = '#2a2c2f';
       c.fillRect(x + 12, 38, 232, 5);
       c.fillRect(x + 125, 40, 6, 200);
@@ -1458,6 +1468,7 @@ export function registerFacades() {
     grime(c, w, h, rngFor('acUnit'), 0.2);
   });
   decal('hvac', 128, 128, (c, w, h) => {
+    if (drawHvacDeck(c, w, h)) return;
     fill(c, w, h, '#b9bab5');
     c.fillStyle = '#56585a';
     circle(c, w * 0.32, h * 0.5, 24);

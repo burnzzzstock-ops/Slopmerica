@@ -12,6 +12,7 @@
 // samples both sheets and picks by u (see buildings/material.ts).
 import * as THREE from 'three';
 import { finishAlbedo, tileFinish } from './surfaceDetail';
+import { loadBakedFacades } from './bakedFacades';
 import { withVisualRandom } from '../render/visualRandom';
 import type { Ctx } from './draw';
 
@@ -371,7 +372,7 @@ export function paintAtlas(fonts: string[]): Promise<void> {
   if (painting) return painting;
   painting = (async () => {
     ensureLayout();
-    await fontsReady(fonts);
+    await Promise.all([fontsReady(fonts), loadBakedFacades()]);
     const { map, emissive, canvas, emissiveCanvas, satMap, satEmissive, satCanvas, satEmissiveCanvas } = atlasTextures();
     const a = canvas.getContext('2d')!;
     const e = emissiveCanvas.getContext('2d')!;

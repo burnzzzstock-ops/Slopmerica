@@ -67,8 +67,12 @@ export function lotPad(g: GenCtx, mat: Mat, y = 0.06) {
   const { mb, W, D } = g;
   const x0 = -W / 2, x1 = W / 2, z0 = -D / 2, z1 = D / 2;
   mb.flat(x0, x1, z0, z1, y, mat);
-  const sk = M('dirt', 8, 8, 0x9a8a70, { ao: false });
-  mb.box(x0, x1, -0.8, y, z0, z1, { f: sk, b: sk, l: sk, r: sk, top: null });
+  // Where the sidewalk drops away, the edge of a paved forecourt exposes its retaining wall.
+  const paved = mat.t.name === 'asphalt' || mat.t.name === 'concretePad';
+  const edge = paved
+    ? M('concrete', 8, 2 * (y + 0.8), 0xc8c3b8, { ao: false })
+    : M('dirt', 8, 8, 0x9a8a70, { ao: false });
+  mb.box(x0, x1, -0.8, y, z0, z1, { f: edge, b: edge, l: edge, r: edge, top: null });
 }
 
 export function patch(g: GenCtx, x0: number, x1: number, z0: number, z1: number, mat: Mat, y = 0.1) {
@@ -336,7 +340,17 @@ export function pumpIsland(g: GenCtx, x: number, z: number) {
 // ------------------------------------------------------------------ rooftop & yard junk
 export function hvac(g: GenCtx, x: number, y: number, z: number, s = 1) {
   const { mb } = g;
-  mb.boxC(x, z, 1.8 * s, 1.2 * s, y, 1.0 * s, { side: M('grille', 2, 2, 0xc8c8c4), top: S('hvac') });
+  const coil = S('grille', 0x8a9999);
+  const casing = S('metal', 0xcad0c9);
+  const curb = S('plain', 0x404b4d);
+  mb.push().translate(x, y, z).scale(s);
+  // The fan sits higher than the service hatch. Omit the hidden dividing wall
+  // and undersides so a whole bank of condensers can share the building batch.
+  mb.box(-0.82, 0.82, 0, 0.14, -0.53, 0.53, { side: curb, top: null });
+  mb.box(-0.9, 0.3, 0.14, 1, -0.6, 0.6, { side: coil, r: null, top: S('hvac') });
+  mb.box(0.3, 0.9, 0.14, 0.66, -0.6, 0.6, { side: casing, l: null, top: casing });
+  mb.panelX(0.3, 0, 1.2, 0.66, 1, casing);
+  mb.pop();
 }
 
 export function acUnit(g: GenCtx, x: number, z: number) {

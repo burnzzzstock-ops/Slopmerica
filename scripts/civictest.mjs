@@ -15,7 +15,7 @@ const open = async (quality) => {
   page.on('pageerror', (e) => errs.push(e.message));
   await page.addInitScript(seededInit, { seed: Number(process.env.SEED ?? 271828), rng: seededRandom.toString() });
   await page.addInitScript((q) => { localStorage.setItem('slopmerica.quality', q); localStorage.setItem('slopmerica.onboarded', '1'); localStorage.setItem('slopmerica.firstSteps', '1'); }, quality);
-  await page.goto(`${base}/#skip&map=florida&mode=sandbox`, { waitUntil: 'load', timeout: 120000 });
+  await page.goto(new URL('#skip&map=florida&mode=sandbox', base).href, { waitUntil: 'load', timeout: 120000 });
   await page.waitForFunction(() => window.__game?.transit && window.__dbg, null, { timeout: 180000 });
   return { page, errs };
 };
@@ -47,9 +47,20 @@ const r = await page.evaluate(() => {
   const c = g.civic;
   const meshes = c.group.children.filter((m) => m.visible && m.count > 0);
   const shelters = [...t.renderer.group.children].filter((n) => n.userData.stopId !== undefined);
+  const grate = c.batches.get('street-tree-grate');
+  const maple = c.batches.get('tree-maple-street');
+  const grateOnly = grate?.items.length > 0 && grate.geos.every(lod => lod.length > 0 && lod.every(p => !['civic-bark', 'civic-foliage'].includes(p.mat.name)));
+  const speciesStillLeafy = maple?.geos.some(lod => lod.some(p => p.mat.name === 'civic-foliage'));
+  g.photo.enter();
+  g.photo.street(cx - 55, cz);
+  g.photo.frame(0);
+  const photoLod = c.lastCam.distanceTo(g.photo.lens.position) < 0.01;
+  g.photo.exit();
+  const orbitLod = c.lastCam.distanceTo(g.camera.position) < 0.01;
   return {
     cx, cz, status: c.status, counts: c.counts, visibleMeshes: meshes.length, instances: meshes.reduce((a, m) => a + m.count, 0),
     boxShelterHidden: shelters.length > 0 && shelters.every((n) => n.getObjectByName('box-shelter')?.visible === false), stops: t.stops.size,
+    grateOnly, speciesStillLeafy, photoLod, orbitLod,
     tris: g.renderer.info.render.triangles,
   };
 });
@@ -59,6 +70,8 @@ const trees = Object.entries(r.counts).filter(([k]) => k.startsWith('tree-')).re
 const furniture = ['street-bench-slat', 'street-bike-rack', 'street-newspaper-boxes', 'planter-raised-urban', 'street-bollard-row', 'street-tree-grate'].reduce((a, k) => a + (r.counts[k] ?? 0), 0);
 check(`street trees line the blocks (${trees})`, trees >= 20, r.counts);
 check(`shop streets get benches, bike racks, papers, planters, grates (${furniture})`, furniture >= 15, r.counts);
+check('grates retain their ironwork and the selected street species supplies the canopy', r.grateOnly && r.speciesStillLeafy, r);
+check('street furniture follows the photo lens and returns to the normal city camera', r.photoLod && r.orbitLod, r);
 check(`every bus stop gets the library's shelter (${r.counts['street-bus-shelter'] ?? 0} for ${r.stops} stops), the box one steps aside`, (r.counts['street-bus-shelter'] ?? 0) === r.stops && r.stops > 0 && r.boxShelterHidden, r);
 check(`it draws as instanced LODs (${r.visibleMeshes} meshes, ${r.instances} instances)`, r.visibleMeshes > 5 && r.instances > 40, r);
 if (process.env.SHOTS) {

@@ -23,6 +23,7 @@ export interface StartChoice {
   restore?: SaveData;
   /** restore came from a loaded file, not this browser's save */
   imported?: boolean;
+  visitView?: [x: number, z: number, distance: number, yaw: number, pitch: number];
 }
 
 /** A city file someone saved from the bug report sheet (or a backup). */
@@ -69,6 +70,7 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 export function showTitle(parent: HTMLElement): Promise<StartChoice> {
   return new Promise((resolve) => {
     const saved = loadSave(), unreadable = unreadableSave();
+    const includedCities = Array.from(document.querySelectorAll<HTMLScriptElement>('script[type="application/json"][data-city-name]'));
     let map: MapId = 'appalachia';
     let mode: Mode = 'ponzi';
     const county = (id: MapId) => MAPS.find((m) => m.id === id);
@@ -87,6 +89,7 @@ export function showTitle(parent: HTMLElement): Promise<StartChoice> {
             <span class="aaa-btn-label">Resume trip</span>
             <span class="aaa-btn-sub">${esc(saved.city)} · ${esc(county(saved.map)?.name ?? saved.map)} · pop ${(saved.pop ?? 0).toLocaleString()} · ${ago(saved.savedAt)}</span>
           </button>` : ''}
+          ${includedCities.map((city, i) => `<button class="aaa-btn" data-visit="${i}"><span class="aaa-btn-label">Visit ${esc(city.dataset.cityName ?? '')}</span></button>`).join('')}
           <button class="aaa-btn ${saved ? '' : 'is-primary'}" id="new">
             <span class="aaa-btn-label">New city</span>
             <span class="aaa-btn-sub">Pick a county. Pave it.</span>
@@ -188,6 +191,18 @@ export function showTitle(parent: HTMLElement): Promise<StartChoice> {
     // load a city file: validated first; this browser's own save is only
     // replaced once the loaded city is running and autosaves
     const file = el.querySelector('#import-file') as HTMLInputElement, msg = el.querySelector('.aaa-import-msg') as HTMLElement;
+    el.querySelectorAll<HTMLButtonElement>('[data-visit]').forEach((button, i) => {
+      button.addEventListener('click', () => {
+        const included = includedCities[i];
+        const city = parseCityFile(included.textContent ?? '');
+        if (typeof city === 'string') { msg.textContent = city; msg.hidden = false; return; }
+        const view = included.dataset.view?.split(',').map(Number);
+        const visitView = view?.length === 5 && view.every(Number.isFinite) && view[2] > 0
+          ? view as StartChoice['visitView'] : undefined;
+        leave();
+        resolve({ map: city.map, mode: city.mode, cityName: city.city, restore: city, imported: true, visitView });
+      });
+    });
     el.querySelector('#import')!.addEventListener('click', () => file.click());
     file.addEventListener('change', async () => {
       const f = file.files?.[0];

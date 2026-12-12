@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mulberry32 } from '../core/rng';
+import { broadleafSprays } from '../art/bakedFacades';
 import type { TreeKind } from './maps';
 
 export const ATLAS = 1024;
@@ -199,6 +200,24 @@ export function createFoliageAtlas(renderer: THREE.WebGLRenderer): THREE.DataTex
   return tex;
 }
 
+/** Replace just the two broadleaf cards after the distant canopy silhouettes have been baked. */
+export function finishNearFoliage(atlas: THREE.DataTexture) {
+  const image = broadleafSprays(), target = atlas.image.data;
+  if (!image || !target) return;
+  const canvas = document.createElement('canvas');
+  canvas.width = ATLAS; canvas.height = ATLAS / 2;
+  const ctx = canvas.getContext('2d')!;
+  for (let tile = 0; tile < 2; tile++) ctx.drawImage(image, tile * 512, 0, 512, 512, tile * 512 + 4, 4, 504, 504);
+  const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+  const data = new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength);
+  padTransparent(data, canvas.width, canvas.height);
+  const stride = 4 * ATLAS;
+  for (let y = 0; y < canvas.height; y++) {
+    target.set(data.subarray(y * stride, (y + 1) * stride), (ATLAS - 1 - y) * stride);
+  }
+  atlas.needsUpdate = true;
+}
+
 /**
  * A full mip chain whose alpha keeps each tile's coverage: averaging blurs
  * alpha, so a small tree picture's whole card crept over the alpha test and
@@ -330,6 +349,63 @@ class GeoB {
     });
     this.idx.push(ids[0], ids[1], ids[2], ids[0], ids[2], ids[3]);
   }
+  /** Continuous swept rings through a curved woody axis. Tangents are shared across each elbow. */
+  bough(points: THREE.Vector3[], radii: number[], sides: number, color: THREE.Color, rootFlare = false) {
+    const start = this.pos.length / 3, reg = REGIONS.bark;
+    let u = V(1, 0, 0);
+    for (let k = 0; k < points.length; k++) {
+      const axis = points[Math.min(points.length - 1, k + 1)].clone().sub(points[Math.max(0, k - 1)]).normalize();
+      if (Math.abs(u.dot(axis)) > .96) u = Math.abs(axis.y) < .85 ? V(0, 1, 0) : V(0, 0, 1);
+      u.addScaledVector(axis, -axis.dot(u)).normalize();
+      const w = new THREE.Vector3().crossVectors(axis, u);
+      for (let j = 0; j <= sides; j++) {
+        const theta = (j / sides) * Math.PI * 2;
+        const n = u.clone().multiplyScalar(Math.cos(theta)).addScaledVector(w, Math.sin(theta));
+        let radius = radii[k];
+        if (rootFlare && k < 2) radius *= 1 + (k ? .11 : .27) * Math.cos(5*theta);
+        const p = points[k].clone().addScaledVector(n, radius);
+        this.vtx(p, n, reg.u0 + (reg.u1 - reg.u0) * j / sides, reg.v0 + (reg.v1 - reg.v0) * k / (points.length - 1), color, 0);
+      }
+      if (!k) continue;
+      const base = start + (k - 1) * (sides + 1);
+      for (let j = 0; j < sides; j++) {
+        const a = base + j, b = a + sides + 1;
+        this.idx.push(a, a + 1, b, a + 1, b + 1, b);
+      }
+    }
+  }
+
+  /** Pin the baked stem root to its woody twig. The two halves fold along the midrib. */
+  sprig(origin: THREE.Vector3, axis: THREE.Vector3, width: THREE.Vector3, reg: Rect, crown: THREE.Vector3,
+        color: THREE.Color, compact: boolean, sag: number, fine: boolean) {
+    // Below the photographed stem root the plate is transparent. Spend those rows on the outer
+    // half of the bough, where its narrowing tips twist, catch the sky and drop under leaf weight.
+    const across = compact ? [0, 1] : [0, .434, 1], along = compact ? [0, 1] : fine ? [.075, .54, 1] : [.075, .37, .72, 1];
+    const start = this.pos.length / 3;
+    const up = new THREE.Vector3().crossVectors(width, axis).normalize();
+    const length = axis.length();
+    for (const v of along) for (const u of across) {
+      // In the Blender plate, the branch starts 43.4% across and 7.5% up its tile.
+      const a = u - .434, b = v - .075;
+      const p = origin.clone().addScaledVector(axis, b).addScaledVector(width, a);
+      if (!compact) {
+        p.addScaledVector(up, length * (-Math.abs(a)*(.24 + .21*v) + a*b*(width.z < 0 ? .48 : -.48)));
+        const tip = Math.max(0, (v - .37) / .63);
+        p.addScaledVector(width, (axis.x < 0 ? 1 : -1) * (.055*b*b + .20*tip*tip));
+        p.y -= tip*tip*length*.14;
+      }
+      p.y -= (compact ? b : b * Math.abs(b)) * length * sag;
+      const n = p.clone().sub(crown).normalize();
+      n.y = Math.max(-.15, n.y + .16);
+      n.normalize();
+      this.vtx(p, n, reg.u0+(reg.u1-reg.u0)*u, reg.v0+(reg.v1-reg.v0)*v, color, 1);
+    }
+    for (let j = 0; j < along.length - 1; j++) for (let i = 0; i < across.length - 1; i++) {
+      const a = start + j * across.length + i, b = a + across.length;
+      this.idx.push(a, a+1, b+1, a, b+1, b);
+    }
+  }
+
   /** Tapered cylinder from a to b (bark). */
   limb(a: THREE.Vector3, b: THREE.Vector3, r0: number, r1: number, sides: number, color: THREE.Color, reg: Rect, vScale = 0.25) {
     const axis = b.clone().sub(a);
@@ -547,6 +623,130 @@ export function makeTreeModel(kind: TreeKind, variant: number): THREE.BufferGeom
     }
   }
   return b.build();
+}
+
+/** Street-level broadleaf. Every secondary limb starts on a scaffold ring; every leaf spray starts on a twig. */
+export function makeBranchTreeModel(kind: 'decid' | 'oak', variant: number, compact = false): THREE.BufferGeometry {
+  return branchModel(kind, variant, compact, false);
+}
+
+/** Lower-cost model for streets beyond the closest trees; the upper silhouette still grows from actual forks. */
+export function makeMidBranchTreeModel(kind: 'decid' | 'oak', variant: number) {
+  return branchModel(kind, variant, true, true);
+}
+
+function branchModel(kind: 'decid' | 'oak', variant: number, compact: boolean, mid: boolean) {
+  const b = new GeoB(), oak = kind === 'oak', seed = (oak ? 3911 : 7577) + variant * 733;
+  const rnd = mulberry32(seed), tipRandom = mulberry32(seed+467);
+  const height = (oak ? 7.45 : 10.65 + .32*variant) + rnd() * .8;
+  const radius = (oak ? 4.4 : 3.75) * (.94 + rnd() * .12);
+  const girth = (oak ? .52 : .37) * (.93 + rnd() * .15);
+  const phase = rnd() * Math.PI * 2, lean = oak ? .47 : .63;
+  const wood = new THREE.Color(.80, .72, .62), fineWood = new THREE.Color(.71, .59, .48);
+  const crown = V(0, height * .72, 0);
+  const boleAt = (t: number) => V(
+    lean*t*(Math.sin(phase) + .64*Math.sin(t*5 + phase)),
+    t*height,
+    lean*t*(Math.cos(phase) + .48*Math.sin(t*6 - phase)),
+  );
+  const stations = [-.035, .045, .16, .27, .36, .47, .56, .65, .73, .82, .91, 1];
+  const bole = stations.map(boleAt);
+  const boleRadius = (t: number) => girth*Math.pow(Math.max(.006, 1-t), .82);
+  b.bough(bole, stations.map(t => boleRadius(t) * (t < 0 ? 1.65 : t < .05 ? 1.22 : 1)), mid ? 4 : compact ? 6 : 10, wood, true);
+
+  let sprigs = 0, twigs = 0, secondaries = 0;
+  const dress = (p: THREE.Vector3, d: THREE.Vector3, size: number, roll: number, random = rnd, fine = false) => {
+    const axis = d.clone().normalize().multiplyScalar(size);
+    const sideways = new THREE.Vector3().crossVectors(axis, V(0, 1, 0));
+    if (sideways.lengthSq() < .001) sideways.set(1, 0, 0);
+    sideways.normalize().applyAxisAngle(d.clone().normalize(), roll).multiplyScalar(size*(.72 + random()*.27));
+    const tint = crownShade(p, crown, radius).multiplyScalar(.94 + random() * .14);
+    b.sprig(p, axis, sideways, random() < .52 ? REGIONS.leafA : REGIONS.leafB, crown, tint, compact, .08 + random() * .20, fine);
+    sprigs++;
+  };
+  const shoot = (p: THREE.Vector3, heading: number, lift: number, reach: number, size: number) => {
+    const end = p.clone().add(V(Math.cos(heading)*reach, lift, Math.sin(heading)*reach));
+    const elbow = p.clone().lerp(end, .56);
+    elbow.y += .09 + rnd()*.08;
+    b.bough(compact ? [p, end] : [p, elbow, end], compact ? [.041, .011] : [.043, .028, .009], 3, fineWood);
+    const tip = end.clone().sub(compact ? p : elbow);
+    // The baked stem overlaps its woody tip. The fork can therefore still be read between sprays.
+    const origin = end.clone().addScaledVector(tip.clone().normalize(), -.10);
+    dress(origin, tip, size, (rnd() - .5)*2.35);
+    twigs++;
+    // A terminal shoot carries two short side forks as well as an axial bud. Their leaves face different
+    // sky exposures and overlap in depth, so a bough reads as a leafy volume when seen edge-on.
+    const joint = compact ? p.clone().lerp(end,.56) : elbow;
+    const turn = .63 + tipRandom()*.48;
+    for (const hand of [-1, 1]) {
+      const a = heading + hand*turn;
+      const v = V(Math.cos(a), (hand < 0 ? -.44 : .42) + tipRandom()*.65, Math.sin(a)).normalize();
+      const q = joint.clone().addScaledVector(v, .28 + tipRandom()*.27);
+      b.bough([joint,q], [.025, .006], 3, fineWood);
+      dress(q.clone().addScaledVector(v,-.07), v, size*(.70 + tipRandom()*.25), hand*(.55+tipRandom()*1.1), tipRandom, true);
+      twigs++;
+    }
+  };
+
+  // Alternate the attachments up the trunk instead of fanning branches from one cut at the same height.
+  // The lower scaffold carries the longest outward load. The leader continues above all the side branches.
+  const scaffoldCount = 7 + (variant === 1 ? 1 : 0);
+  for (let i = 0; i < scaffoldCount; i++) {
+    const t = stations[3+i], k = i/(scaffoldCount-1);
+    const base = boleAt(t), a = phase + i*2.399963 + (rnd()-.5)*.38;
+    const out = V(Math.cos(a), 0, Math.sin(a)), side = V(-out.z, 0, out.x);
+    const span = radius * (1.01 - .65*k) * (.85 + rnd()*.24);
+    const rise = height * ((oak ? .14 : .23) + .1*rnd()) * (1 - .55*k);
+    const bend = (rnd()-.5)*.84, dip = (oak ? .7 : .48)*(.6+rnd()*.65);
+    const path = [0, .22, .48, .74, 1].map(f => {
+      const p = base.clone().addScaledVector(out, span*f).addScaledVector(side, bend*Math.sin(f*4.1));
+      p.y += rise*f + dip*Math.sin(Math.PI*f);
+      return p;
+    });
+    const rad = boleRadius(t)*(.65 + .13*rnd());
+    b.bough(path, [rad,rad*.80,rad*.55,rad*.32,.029], mid ? 3 : compact ? 4 : 6, wood);
+    for (let j = 1; j <= 3; j++) {
+      const hand = (i+j)%2 ? 1 : -1, angle = a + hand*(.47 + .47*rnd());
+      const length = (.80 + rnd()*.45) * (1 - .30*k);
+      const v = V(Math.cos(angle), .48+rnd()*.69, Math.sin(angle)).normalize();
+      const attach = path[j];
+      const elbow = attach.clone().addScaledVector(v, length*.66);
+      elbow.y += .14;
+      const tip = attach.clone().addScaledVector(v, length*1.43).addScaledVector(side, hand*.16);
+      const r = rad * (j === 1 ? .41 : j === 2 ? .35 : .24);
+      b.bough([attach, elbow, tip], [r,Math.max(.034,r*.59),.024], compact ? 3 : 4, fineWood);
+      secondaries++;
+      const scale = (oak ? 1.64 : 1.76) * (.86 + rnd()*.24);
+      if (mid) {
+        dress(elbow, v.clone().applyAxisAngle(V(0,1,0), .75*hand), scale*1.30, hand*1.1);
+        dress(tip, v.clone().add(V(0,.42,0)), scale*1.38, -hand*.72);
+        continue;
+      }
+      shoot(elbow, angle - hand*(.65+rnd()*.47), .32+rnd()*.37, .45+rnd()*.25, scale);
+      shoot(tip, angle + hand*(.19+rnd()*.42), .14+rnd()*.57, .42+rnd()*.35, scale*(.91+rnd()*.16));
+      if (j !== 1) dress(tip, tip.clone().sub(elbow), scale*.97, (rnd()-.5)*1.75);
+    }
+    const end = path[4];
+    if (mid) {
+      dress(end, path[4].clone().sub(path[3]), 2.15, .83);
+      continue;
+    }
+    shoot(end, a + (rnd()-.5)*.56, .26+rnd()*.46, .30+rnd()*.40, 1.55+rnd()*.30);
+    // Interior short shoots carry sunlit foliage along the scaffold too; the forks remain visible underneath.
+    const v = V(Math.cos(a+1.6), .94, Math.sin(a+1.6)).normalize();
+    const start = path[2], q = start.clone().addScaledVector(v, .48 + tipRandom()*.35);
+    b.bough([start,q], [.049,.013], 3, fineWood);
+    dress(q, v, 1.60 + tipRandom()*.28, (tipRandom()-.5)*1.7, tipRandom, true);
+  }
+  // Three small forks break up the upper leader and carry the foliage at the crown's apex.
+  for (let i=0; i<5; i++) {
+    const a = phase + i*2.399963, p = bole[9 + Math.min(2, Math.floor(i/2))];
+    if (mid) dress(p, V(Math.cos(a),.73,Math.sin(a)), 1.85, a);
+    else shoot(p, a, .34 + rnd()*.38, .33 + rnd()*.46, 1.40 + rnd()*.28);
+  }
+  const geometry = b.build();
+  geometry.userData.branchStructure = { kind, variant, compact, mid, scaffolds: scaffoldCount, secondaries, twigs, sprigs };
+  return geometry;
 }
 
 export function mergeVariants(geos: THREE.BufferGeometry[]) {

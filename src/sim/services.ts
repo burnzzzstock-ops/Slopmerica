@@ -2343,6 +2343,10 @@ registerInspector((sel, g) => {
     const active = b.state === 'active';
     const run = active ? Math.round(runningCosts(g).get(b.id) ?? 0) : 0;
     const rows: string[] = [`<div><span>Upkeep</span><b>$${d.upkeep}/wk</b></div>`];
+    if (d.id === 'park') {
+      const woods = g.trees.woodlandAt(b.x, b.z, 100);
+      rows.push(`<div><span>Original woods within 100 m</span><b>${woods.original ? `${woods.standing} of ${woods.original} trees remain` : 'Open ground'}</b></div>`);
+    }
     if (!active) {
       // under construction: nothing billed yet; say when it opens and what it will cost
       const est = estimateRun(g, d, b.x, b.z);

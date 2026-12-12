@@ -651,18 +651,23 @@ function sharedAsphalt(mat: THREE.MeshStandardMaterial, texture: THREE.Texture, 
       .replace('#include <common>', '#include <common>\nattribute vec3 aRoadState;\nvarying vec3 vRoadState;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoadState = aRoadState;');
     const surface = junction
-      ? 'float carriage = 1.0; float asphaltMask = 1.0; diffuseColor *= texture2D(map, vLampW.xz / 14.0);'
+      ? 'float carriage = 1.0; float asphaltMask = 1.0; vec3 roadStone = texture2D(map, vLampW.xz / 14.0).rgb; diffuseColor.rgb *= roadStone;'
       : `
         vec4 roadDecal = texture2D(map, vMapUv);
         float lateral = abs(vMapUv.x - 0.5);
         float carriage = ${road ? 'step(lateral, uAsphaltSpan.x) * step(uAsphaltSpan.y, lateral)' : '1.0'};
         float marking = smoothstep(0.16, 0.32, max(roadDecal.r, max(roadDecal.g, roadDecal.b)));
         float asphaltMask = carriage * (1.0 - marking);
-        vec3 asphalt = texture2D(uRoadAsphalt, vLampW.xz / 14.0).rgb;
-        diffuseColor *= vec4(mix(roadDecal.rgb, asphalt, asphaltMask), roadDecal.a);
+        vec3 roadStone = texture2D(uRoadAsphalt, vLampW.xz / 14.0).rgb;
+        diffuseColor *= vec4(mix(roadDecal.rgb, roadStone, asphaltMask), roadDecal.a);
       `;
     shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', surface + `
       vec3 roadMarks = texture2D(uRoadWear, vLampW.xz / 28.0).rgb;
+      // Rollers, tar repairs and exposed stone catch grazing light differently, even on a dry day.
+      vec2 patchUv = mat2(.8, .6, -.6, .8) * vLampW.xz / 71.0;
+      float binder = texture2D(uRoadWear, patchUv).b;
+      float aggregate = smoothstep(.035, .145, dot(roadStone, vec3(.21,.72,.07)));
+      diffuseColor.rgb *= mix(vec3(1.), mix(vec3(.96,.97,.98),vec3(1.06,1.035,1.00),binder), asphaltMask);
       float roadAge = 1.0 - clamp(vRoadState.x, 0.0, 1.0);
       float crackWear = smoothstep(0.05, 0.85, roadAge) * roadMarks.r * 0.58;
       float patchWear = smoothstep(0.2, 0.9, roadAge) * roadMarks.g * 0.34;
@@ -681,6 +686,8 @@ function sharedAsphalt(mat: THREE.MeshStandardMaterial, texture: THREE.Texture, 
       uniform vec3 uRoadSky;
       varying vec3 vRoadState;`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        float dryStone = clamp(.74 + .15 * aggregate + .06 * binder - .13 * patchWear, .57, .96);
+        roughnessFactor = mix(roughnessFactor, dryStone, asphaltMask);
         roughnessFactor = mix(roughnessFactor, 0.045, carriage * roadPuddle);`)
       .replace('#include <opaque_fragment>', `
         float roadFresnel = 0.04 + 0.96 * pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 5.0);

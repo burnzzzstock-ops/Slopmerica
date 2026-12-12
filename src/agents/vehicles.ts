@@ -3,6 +3,7 @@ import { GLOW, QUALITY, type Quality } from '../config';
 import type { VehicleKind } from '../contracts';
 import { bindAtmos, CLOUD_GLSL, cloudShadowChunk } from '../world/atmos';
 import { bindLamps, CAR_SHEEN, LAMP_PARS } from '../world/nightLights';
+import { atmo } from '../world/seasons';
 import { buildModelLod, modelDef, vehicleDecalAtlas, vehicleModelList, variantsOf, type ModelDef, type ModelLod } from './models/vehicleModels';
 import type { LampSet, V3 } from './models/vehicleKit';
 import { pickLook, type Look } from './models/vehiclePaint';
@@ -82,6 +83,8 @@ function vehicleMaterial(): THREE.MeshPhysicalMaterial {
     shader.uniforms.uGlow = GLOW;
     bindLamps(shader);
     shader.uniforms.uCarSheen = CAR_SHEEN;
+    shader.uniforms.uGlassTop = atmo.uGlassTop;
+    shader.uniforms.uGlassHor = atmo.uGlassHor;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>
 attribute vec4 aTint; attribute vec4 aInfo; attribute vec3 aHub;
@@ -116,6 +119,7 @@ vLocal = transformed; vLocalN = objectNormal;`)
       .replace('#include <common>', `#include <common>
 uniform float uSnow, uSnowLine, uWet, uVehicleNight, uVehicleTime, uGlow;
 uniform vec3 uCarSheen;
+uniform vec3 uGlassTop, uGlassHor;
 uniform sampler2D tVehicleAtlas;
 ${LAMP_PARS}
 varying vec4 vTint; varying vec4 vLook; varying vec4 vMisc;
@@ -287,9 +291,42 @@ if (zn < 5.0 || (zn > 12.0 && zn < 13.0) || (zn > 15.0 && zn < 16.0)) {
   float vReflect = max(vGloss * vDark, zn > 14.5 ? 0.65 : 0.0);
   totalEmissiveRadiance += vPool * vReflect * (uCarSheen.x * vUp + uCarSheen.y * pow(vFres, 3.0) + uCarSheen.z * vSide);
 }`)
+      .replace('#include <opaque_fragment>', `
+if (zn >= 1.0 && zn < 2.0) {
+  vec3 viewToEye = normalize(cameraPosition - vVehWorld);
+  vec3 paneNormal = normalize(vVehWorldNormal);
+  vec3 mirrorRay = reflect(-viewToEye, paneNormal);
+  float grazing = 1.0 - clamp(dot(paneNormal, viewToEye), 0.0, 1.0);
+  float reflectance = mix(0.115, 0.76, grazing * grazing * grazing);
+  float rearTint = step(0.24, vTint.a) * (1.0 - step(0.48, vTint.a));
+  reflectance *= 1.0 - rearTint * 0.27;
+  float aboveHorizon = smoothstep(-0.10, 0.16, mirrorRay.y);
+  vec3 sky = mix(uGlassHor, uGlassTop, 0.87 * smoothstep(0.02, 0.83, mirrorRay.y));
+  // Below the horizon the glass reflects darker road and pavement. Both terms follow the live sky.
+  vec3 reflected = mix(uGlassHor * vec3(0.23, 0.21, 0.18), sky, aboveHorizon);
+  if (vTint.a > 0.9) {
+    // Twin seatbacks and the dashboard, seen inside a passenger-car windscreen. Projection
+    // shifts across the pane at an angle; this only draws the upholstery of the near model.
+    vec3 paneRight = normalize(vec3(paneNormal.z, 0.0, -paneNormal.x));
+    float lateral = dot(viewToEye, paneRight);
+    vec2 inside = vec2(vVehUv.x - 0.20 * lateral, vVehUv.y);
+    float seatX = min(abs(inside.x - 0.285), abs(inside.x - 0.715));
+    vec2 restCorner = max(vec2(seatX - 0.080, abs(inside.y - 0.58) - 0.060), 0.0);
+    float headrests = 1.0 - smoothstep(0.016, 0.029, length(restCorner));
+    float posts = (1.0 - smoothstep(0.003, 0.009, abs(seatX - 0.048)))
+                * smoothstep(0.402, 0.417, inside.y) * (1.0 - smoothstep(0.504, 0.52, inside.y));
+    vec2 seatCorner = max(vec2(seatX - 0.145, inside.y - 0.334), 0.0);
+    float back = 1.0 - smoothstep(0.068, 0.083, length(seatCorner));
+    float seats = max(headrests, max(posts * 0.62, back));
+    float dash = 1.0 - smoothstep(0.14, 0.18, inside.y + 0.045 * abs(inside.x - 0.5));
+    outgoingLight += uGlassHor * (1.0 - grazing) * (0.080 - 0.061 * max(seats, dash));
+  }
+  outgoingLight = mix(outgoingLight, reflected, reflectance);
+}
+#include <opaque_fragment>`)
       .replace('#include <lights_fragment_end>', cloudShadowChunk('vVehWorld'));
   };
-  material.customProgramCacheKey = () => 'aa-vehicle-unified-v5';
+  material.customProgramCacheKey = () => 'aa-vehicle-unified-v6';
   return material;
 }
 

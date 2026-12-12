@@ -49,6 +49,8 @@ export class PhotoMode {
     this.active = false; this.listeners?.abort(); this.keys.clear();
     if (this.hud) this.hud.style.visibility = this.hudVisibility;
     const g = this.g; g.rts.enabled = this.controlsWereEnabled;
+    g.civic.update(0, g.camera);
+    this.frameTraffic(g.camera, g.rts.target, g.rts.distance);
     g.weather.photoLook(null, g.hour, g.camera, g.rts.target, g.rts.distance);
   }
 
@@ -105,6 +107,14 @@ export class PhotoMode {
     canvas.addEventListener('wheel', e => { e.preventDefault(); this.move(0, 0, -e.deltaY * 0.12); }, { passive: false, signal });
   }
 
+  private frameTraffic(camera: THREE.PerspectiveCamera, target: THREE.Vector3, distance: number) {
+    const g = this.g, alpha = g.renderAlpha;
+    g.traffic.renderer.observeTraffic(g.traffic.cars, camera, alpha, g.pendingQuality ?? g.q.name);
+    g.traffic.draw(alpha);
+    g.peds.renderer.updateLod(camera, g.q.peopleNear);
+    g.peds.draw(alpha, 0, target, distance);
+  }
+
   frame(dt: number, aspect = this.g.camera.aspect, warmShadows = false) {
     if (this.keys.size) {
       const speed = dt * (this.keys.has('shift') ? 120 : 18), d = (key: string) => Number(this.keys.has(key));
@@ -115,8 +125,10 @@ export class PhotoMode {
     const eyeHeight = cam.position.y - Math.max(WATER, g.terrain.h(cam.position.x, cam.position.z));
     cam.near = THREE.MathUtils.clamp(eyeHeight * 0.006, 0.2, 8); cam.quaternion.setFromEuler(this.angles);
     cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+    g.civic.update(0, cam);
     const dist = THREE.MathUtils.clamp(this.focusDistance, 2, 6500);
     cam.getWorldDirection(this.target).multiplyScalar(dist).add(cam.position);
+    this.frameTraffic(cam, this.target, dist);
     g.env.smog = g.fields.smog();
     const wet = g.weather.photoLook(this.weather, this.hour, cam, this.target, dist), n = g.env.night;
     applySmogLook(g.post.look, g.env.smog, n);
@@ -153,6 +165,7 @@ export class PhotoMode {
       if (this.active) return this.frame(0, aspect, true);
       const camera = aspect === g.camera.aspect ? g.camera : g.camera.clone();
       camera.aspect = aspect; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+      g.civic.update(0, camera);
       // Direct exports also need a mirror for this exact lens and buffer size.
       // Warm it before the final scene draw, without stepping the game.
       const mirror = g.water.reflection, wu = g.water.mat.uniforms;

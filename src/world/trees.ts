@@ -7,7 +7,7 @@ import { HALF, Quality, WATER, WORLD } from '../config';
 import { hash2, Rng } from '../core/rng';
 import type { MapData, TreeKind } from './maps';
 import type { Terrain } from './terrain';
-import { coverageMipmaps, createFoliageAtlas, makeTreeModel, padTransparent } from './foliage';
+import { coverageMipmaps, createFoliageAtlas, finishNearFoliage, makeBranchTreeModel, makeMidBranchTreeModel, makeTreeModel, padTransparent } from './foliage';
 import { bindAtmos, CLOUD_GLSL, cloudShadowChunk } from './atmos';
 import { bindLamps, FOREST_LAMP, LAMP_PARS, lampAdd } from './nightLights';
 import { newSeasonLook, sampleSeason } from './seasons';
@@ -25,11 +25,27 @@ const REF_DENSITY = 1;
 const KINDS: TreeKind[] = ['decid', 'pine', 'redwood', 'oak', 'palm', 'cypress', 'mangrove', 'shrub'];
 const DECIDUOUS = new Set<TreeKind>(['decid', 'cypress']);
 const VARIANTS = 3;
+// Ground-level branch detail is bounded even when a driver enters dense woodland.
+const BRANCH_DETAIL = {
+  low: { radius: 74, limit: 15 }, medium: { radius: 90, limit: 30 },
+  high: { radius: 110, limit: 64 }, ultra: { radius: 128, limit: 96 },
+};
 const CELL = 64;
 const GRID_N = Math.ceil(WORLD / CELL);
 const SPRITE_W = 256, SPRITE_H = 512;
 /** Lower crowns retain their occlusion gradient when represented by a billboard. */
 const FAR_FOOT = 0.61, FAR_TOP = 1.07;
+
+// A continuous displacement field keeps a twig and its attached leaves together. The trunk is fixed at ground level.
+const TREE_WIND = `
+#ifdef USE_INSTANCING
+  vec2 root = instanceMatrix[3].xz;
+  float height = max(0.0, transformed.y);
+  float bend = .014 * height * smoothstep(.0, 10., height);
+  float sway = sin(uTime * (1.3 + .6 * uWind) + dot(root, vec2(.05,.07)));
+  sway += .32 * sin(uTime * 3.1 + root.y * .2 + dot(transformed.xz, vec2(.27,.19)));
+  transformed.xz += bend * (sway * uWind * vec2(1.,.6) + .4 * (uWind - 1.) * vec2(1.,0.));
+#endif`;
 
 const BASE_COLOR: Record<TreeKind, number> = {
   decid: 0x6f9a45, pine: 0x557f48, redwood: 0x527a45, oak: 0x7f9852, palm: 0x7aa84a, cypress: 0x7a9a50, mangrove: 0x55803e, shrub: 0x7a9448,
@@ -110,6 +126,11 @@ export class Trees {
   private cellStart!: Int32Array;
   private cellItems!: Int32Array;
   private near: THREE.InstancedMesh[] = [];
+  private branchBatch = new Int8Array(KINDS.length * VARIANTS).fill(-1);
+  private branchModels: { mesh: THREE.InstancedMesh; street: THREE.BufferGeometry; overview: THREE.BufferGeometry }[] = [];
+  private lastBranchEye = new THREE.Vector3();
+  private lastBranchAim = new THREE.Vector2();
+  private branchesInRange = false;
   private far: THREE.InstancedMesh[] = [];
   private spriteSize: { w: number; h: number; y0: number; yc: number }[] = [];
   private uniforms = { uTime: { value: 0 }, uLeaf: { value: 1 } };
@@ -179,13 +200,7 @@ ${DISTANT_FOREST_LIGHT}`)
   vColor.rgb *= mix(vec3(1.0), instanceColor.rgb, canopy);
 #endif
 vCanopy = canopy;`)
-          .replace('#include <begin_vertex>', `#include <begin_vertex>
-#ifdef USE_INSTANCING
-  vec3 ip = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
-  float sway = sin(uTime * (1.3 + uWind * 0.6) + ip.x * 0.05 + ip.z * 0.07) + 0.4 * sin(uTime * 3.1 * (0.8 + uWind * 0.4) + ip.z * 0.2);
-  transformed.x += sway * 0.02 * uWind * transformed.y * canopy + 0.012 * (uWind - 1.0) * transformed.y * canopy;
-  transformed.z += sway * 0.012 * uWind * transformed.y * canopy;
-#endif`);
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + TREE_WIND);
         sh.fragmentShader = sh.fragmentShader
           .replace('#include <common>', `#include <common>\nuniform float uLeaf, uSnow, uSnowLine, uTreeLamp;\nvarying float vCanopy;\nvarying vec3 vTWPos;\n${LAMP_PARS}\n${CLOUD_GLSL}`)
           .replace('#include <alphatest_fragment>', LEAF_BOOST + LEAF_ALPHA)
@@ -217,10 +232,12 @@ vCanopy = canopy;`)
     const mkDepthMat = (decid: boolean) => {
       const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: atlas, alphaTest: 0.42 });
       m.onBeforeCompile = (sh) => {
+        bindAtmos(sh);
+        sh.uniforms.uTime = this.uniforms.uTime;
         sh.uniforms.uLeaf = decid ? this.uniforms.uLeaf : { value: 1 };
         sh.vertexShader = sh.vertexShader
-          .replace('#include <common>', '#include <common>\nattribute float canopy;\nvarying float vCanopy;')
-          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCanopy = canopy;');
+          .replace('#include <common>', '#include <common>\nattribute float canopy;\nuniform float uTime, uWind;\nvarying float vCanopy;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCanopy = canopy;\n' + TREE_WIND);
         sh.fragmentShader = sh.fragmentShader
           .replace('#include <common>', `#include <common>\nuniform float uLeaf, uSnow, uSnowLine;\nvarying float vCanopy;\nvarying vec3 vTWPos;\n${CLOUD_GLSL}`)
           .replace('#include <alphatest_fragment>', LEAF_BOOST + LEAF_ALPHA)
@@ -249,24 +266,38 @@ vCanopy = canopy;`)
     this.crownRadius = new Float32Array(this.n);
     for (let i = 0; i < this.n; i++) this.crownRadius[i] = radii[this.K[i]][this.Vr[i]] * this.S[i] * this.Asp[i] * 1.12;
     this.terrain.forestFloor.bake(this.X, this.Z, this.crownRadius);
+    const addNearBatch = (kind: TreeKind, geometry: THREE.BufferGeometry, capacity: number) => {
+      const im = new THREE.InstancedMesh(geometry, nearMats[DECIDUOUS.has(kind) ? 1 : 0], capacity);
+      im.count = 0;
+      im.visible = false;
+      im.castShadow = true;
+      im.receiveShadow = true;
+      im.frustumCulled = false;
+      im.customDepthMaterial = depthMats[DECIDUOUS.has(kind) ? 1 : 0];
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im.setColorAt(0, new THREE.Color());
+      this.near.push(im);
+      this.group.add(im);
+      return this.near.length - 1;
+    };
     KINDS.forEach((kind, ki) => {
       for (let v = 0; v < VARIANTS; v++) {
         const cap = Math.max(200, Math.ceil((share[ki] * q.treeNearCap * 1.6) / VARIANTS));
-        const im = new THREE.InstancedMesh(models[ki][v], nearMats[DECIDUOUS.has(kind) ? 1 : 0], share[ki] > 0 ? cap : 1);
-        im.count = 0;
-        im.visible = false;
-        im.castShadow = true;
-        im.receiveShadow = true;
-        im.frustumCulled = false;
-        im.customDepthMaterial = depthMats[DECIDUOUS.has(kind) ? 1 : 0];
-        im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-        im.setColorAt(0, new THREE.Color());
-        this.near.push(im);
-        this.group.add(im);
+        addNearBatch(kind, models[ki][v], share[ki] > 0 ? cap : 1);
       }
     });
 
     const spriteTex = this.bakeSprites(renderer, models.map((m) => m[0]), atlas);
+    finishNearFoliage(atlas);
+    for (const kind of ['decid', 'oak'] as const) {
+      const ki = KINDS.indexOf(kind);
+      if (counts[ki] === 0) continue;
+      for (let v = 0; v < VARIANTS; v++) {
+        this.branchModels.push({ mesh: this.near[ki * VARIANTS + v], street: makeMidBranchTreeModel(kind, v), overview: models[ki][v] });
+        const geometry = makeBranchTreeModel(kind, v, q.name === 'low' || q.name === 'medium');
+        this.branchBatch[ki * VARIANTS + v] = addNearBatch(kind, geometry, BRANCH_DETAIL[q.name].limit);
+      }
+    }
     KINDS.forEach((kind, ki) => {
       const overview = withVisualRandom(() => treeShadowImpostor(spriteTex, ki, KINDS.length, this.spriteSize[ki]));
       const deciduous = DECIDUOUS.has(kind);
@@ -794,6 +825,22 @@ vTop = smoothstep(0.35, 1.0, uv.y);`);
     if (this.recolorMesh >= meshes.length) this.recolor = false;
   }
 
+  /** Choose from the cells around the lens. A distant photo focus or roadside camera can be far from the RTS target. */
+  private selectBranchTrees(eye: THREE.Vector3, radius: number, limit: number) {
+    const candidates: { id: number; score: number }[] = [];
+    this.forCells(eye.x - radius, eye.z - radius, eye.x + radius, eye.z + radius, i => {
+      if (!this.A[i] || this.W[i] > this.renderDensity || this.branchBatch[this.K[i] * VARIANTS + this.Vr[i]] < 0) return;
+      const dx = this.X[i] - eye.x, dz = this.Z[i] - eye.z, dy = this.Y[i] + 7 * this.S[i] - eye.y;
+      const distance2 = dx * dx + dy * dy + dz * dz;
+      if (distance2 > radius * radius) return;
+      // Reserve the best silhouettes for the view ahead. Immediately adjacent trees still qualify beside the driver.
+      const behind = Math.min(0, dx * this.lastBranchAim.x + dz * this.lastBranchAim.y);
+      candidates.push({ id: i, score: distance2 + 3 * behind * behind });
+    });
+    candidates.sort((a, b) => a.score - b.score || a.id - b.id);
+    return new Set(candidates.slice(0, limit).map(c => c.id));
+  }
+
   update(time: number, focus: THREE.Vector3, camDist: number, eye?: THREE.Vector3) {
     this.uniforms.uTime.value = time;
     this.wind.value = time;
@@ -817,7 +864,13 @@ vTop = smoothstep(0.35, 1.0, uv.y);`);
     const nearR = Math.min(R, Math.max(160, camDist * 1.1));
     const detail = Math.max(0, Math.min(1, (R * 1.5 - camDist) / (R * 0.4)));
     const moved = Math.hypot(focus.x - this.lastFocus.x, focus.z - this.lastFocus.z);
-    if (!this.dirty && moved < nearR * 0.2 && Math.abs(camDist - this.lastDist) < this.lastDist * 0.2) {
+    const branchDetail = BRANCH_DETAIL[this.q.name];
+    const lowEye = !!eye && eye.y - this.terrain.h(eye.x, eye.z) < branchDetail.radius;
+    const dx = eye ? focus.x - eye.x : 0, dz = eye ? focus.z - eye.z : 0, aimLength = Math.hypot(dx, dz) || 1;
+    const aimX = dx / aimLength, aimZ = dz / aimLength;
+    const reframe = lowEye !== this.branchesInRange || (lowEye && eye && (eye.distanceToSquared(this.lastBranchEye) > 32 ** 2 ||
+      Math.hypot(aimX - this.lastBranchAim.x, aimZ - this.lastBranchAim.y) > .8));
+    if (!this.dirty && !reframe && moved < nearR * 0.2 && Math.abs(camDist - this.lastDist) < this.lastDist * 0.2) {
       if (this.recolor) this.recolorStep(8000);
       return;
     }
@@ -828,6 +881,13 @@ vTop = smoothstep(0.35, 1.0, uv.y);`);
     const nearN = this.near.length;
     this.lastFocus.copy(focus);
     this.lastDist = camDist;
+    if (this.branchesInRange !== lowEye) {
+      for (const model of this.branchModels) model.mesh.geometry = lowEye ? model.street : model.overview;
+      this.branchesInRange = lowEye;
+    }
+    if (eye) this.lastBranchEye.copy(eye);
+    this.lastBranchAim.set(aimX, aimZ);
+    const branchTrees = lowEye && eye ? this.selectBranchTrees(eye, branchDetail.radius, branchDetail.limit) : undefined;
     const farR = Math.min(9000, camDist * 3.2 + 1800);
     const nearCounts = new Array(this.near.length).fill(0);
     const farCounts = new Array(this.far.length).fill(0);
@@ -859,11 +919,13 @@ vTop = smoothstep(0.35, 1.0, uv.y);`);
           const d2 = dx * dx + dz * dz;
           if (d2 > farR2) continue;
           const k = this.K[i];
-          const mi = k * VARIANTS + this.Vr[i];
+          const variant = k * VARIANTS + this.Vr[i];
+          const branched = branchTrees?.has(i);
+          const mi = branched ? this.branchBatch[variant] : variant;
           // this tree's own cut-over (0.8..1 of the radius) and its place in the fade
           const cut = 0.8 + 0.2 * hash2(i, 3, 5);
           // a full detailed batch hands the rest to the impostors: never a gap
-          if (d2 < nearR2 * cut * cut && hash2(i, 11, 2) < detail && nearCounts[mi] < this.near[mi].instanceMatrix.count) {
+          if (branched || (d2 < nearR2 * cut * cut && hash2(i, 11, 2) < detail && nearCounts[mi] < this.near[mi].instanceMatrix.count)) {
             const im = this.near[mi];
             const slot = nearCounts[mi];
             nearCounts[mi]++;
@@ -1033,5 +1095,16 @@ vTop = smoothstep(0.35, 1.0, uv.y);`);
 
   get naturePct() {
     return this.total ? this.alive / this.total : 0;
+  }
+
+  /** Original woodland and surviving trees around a public place, independent of the graphics preset. */
+  woodlandAt(x: number, z: number, radius: number) {
+    let original = 0, standing = 0;
+    this.forCells(x - radius, z - radius, x + radius, z + radius, i => {
+      if (!this.isRef(i) || (this.X[i] - x) ** 2 + (this.Z[i] - z) ** 2 > radius * radius) return;
+      original++;
+      if (this.A[i]) standing++;
+    });
+    return { original, standing };
   }
 }

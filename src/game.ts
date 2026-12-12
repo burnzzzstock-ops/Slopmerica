@@ -1225,6 +1225,7 @@ export class Game {
   private owed = 0;
   /** draw moving things where they are now, not between their last two steps (after stepping by hand, until the loop steps again) */
   private snap = true;
+  get renderAlpha() { return this.snap ? 1 : this.owed / STEP_SECONDS; }
   /** called at the start of each fixed step with its number. Scripted input (tests, replays) acts here: the same step every run. */
   onStep: ((step: number) => void)[] = [];
   /**
@@ -1355,7 +1356,7 @@ export class Game {
     this.roads.update();
     P.lap('zones+roads');
     // moving things are drawn between their last two steps (smooth at any frame rate), or where they are after stepping by hand
-    const alpha = this.snap ? 1 : this.owed / STEP_SECONDS;
+    const alpha = this.renderAlpha;
     this.traffic.renderer.observeTraffic(this.traffic.cars, this.camera, alpha, this.pendingQuality ?? this.q.name);
     this.traffic.draw(alpha, dt, this.rts.target);
     this.parkView.setFromProjectionMatrix(this.parkMat.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse));

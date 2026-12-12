@@ -3,6 +3,7 @@ import { defTile, Layer, Painter } from './atlas';
 import { APT_NAMES, COUNTY_NAMES, SCREEN_ADS } from './names';
 import { Ctx, F, textFit, linesFit, circle, stripes, slopScript, slopLightning, distress, rngFor, gradV, shade, blockSlogan, speckle } from './draw';
 import { icon, wigette, cannonBoys, fillErUpGuy, neuralFly, pigHead } from './icons';
+import { ticketRoom } from './bakedFacades';
 
 function fill(c: Ctx, w: number, h: number, col: string) {
   c.fillStyle = col;
@@ -22,14 +23,74 @@ function lm(name: string, w: number, h: number, paint: Painter, o: { wrap?: bool
 
 export function registerLandmarkArt() {  // ---------------------------------------------------------------- Slop Cannon
   lm('lm:cannonSign', 1024, 160, (c, w, h, L) => {
-    fill(c, w, h, L === 'e' ? '#000' : '#111');
+    fill(c, w, h, L === 'e' ? '#000' : '#193b39');
     if (L === 'a') {
-      c.strokeStyle = '#c6f432';
-      c.lineWidth = 6;
-      c.strokeRect(8, 8, w - 16, h - 16);
+      gradV(c, 0, 0, w, h, '#436763', '#183936');
+      speckle(c, w, h, rngFor('county enamel'), 1550, .13, .15, 2.6);
+      c.strokeStyle = '#9eaf92'; c.lineWidth = 2; c.strokeRect(13, 12, w - 26, h - 24);
+      for (let x = 42; x < w; x += 94) {
+        c.fillStyle = '#1a2d2b'; c.fillRect(x, 9, 1, h - 18);
+        c.fillStyle = '#729086'; c.fillRect(x + 1, 9, 1, h - 18);
+      }
     }
-    blockSlogan(c, ['GET IN THE F*CKING CANNON'], 30, 18, w - 60, h - 36, '#c6f432');
+    for (let x = 24; x < w - 16; x += 30.5) for (const y of [8, h - 8]) {
+      if (L === 'a') { c.fillStyle = '#603c27'; circle(c, x, y + 1, 4.4); c.fill(); }
+      c.fillStyle = L === 'e' ? '#ffb965' : '#ffe2a3'; circle(c, x, y, 2.75); c.fill();
+    }
+    if (L === 'a') blockSlogan(c, ['GET IN THE F*CKING CANNON'], 28, 24, w - 56, h - 41, '#112a27');
+    blockSlogan(c, ['GET IN THE F*CKING CANNON'], 27, 19, w - 56, h - 41, L === 'a' ? '#ebf777' : '#c4de4c');
   }, { emissive: true, res: 0.75 });
+  lm('lm:countyRoom', 384, 192, (c, w, h, L) => {
+    fill(c, w, h, L === 'e' ? '#000' : '#55766e');
+    const image = ticketRoom();
+    if (image) { c.globalAlpha = L === 'e' ? .30 : 1; c.drawImage(image, 0, 0, w, h); c.globalAlpha = 1; }
+  }, { emissive: true, res: .8 });
+  lm('lm:countyMidway', 384, 80, (c, w, h, L) => {
+    fill(c, w, h, L === 'e' ? '#000' : '#913c32');
+    textFit(c, 'SLOP COUNTY MIDWAY', 8, 7, w - 16, h - 16, { family: F.sign, weight: 900, spacing: .06, color: L === 'e' ? '#e9b572' : '#fff0bc' });
+  }, { emissive: true, res: .8 });
+  // Hand-painted fairground livery on the oversized scenic sculpture.
+  lm('lm:midwayLivery', 384, 320, (c, w, h) => {
+    gradV(c, 0, 0, w, h, '#628980', '#365e59');
+    for (let i = -5; i < 11; i++) {
+      const x = i * w / 5;
+      for (const [off, width, col] of [[0, 34, '#e6ce94'], [5, 17, '#ac5141'], [37, 3, '#d5ac65']] as const) {
+        c.beginPath(); c.moveTo(x + off, 0); c.lineTo(x + off + width, 0);
+        c.lineTo(x + off + width - w * .30, h); c.lineTo(x + off - w * .30, h); c.closePath(); c.fillStyle = col; c.fill();
+      }
+    }
+    speckle(c, w, h, rngFor('midway enamel'), 2900, .15, .12, 2);
+    const r = rngFor('fairground paint chips');
+    for (let i = 0; i < 250; i++) {
+      c.fillStyle = i % 2 ? '#938a72' : '#8b8270'; c.globalAlpha = .30;
+      c.fillRect(r.float() * w, r.float() * h, .5 + r.float() * 2.8, .5 + r.float() * .7);
+    }
+    c.globalAlpha = 1;
+  }, { res: .8 });
+  lm('lm:countySeal', 256, 256, (c, w, h) => {
+    fill(c, w, h, '#916643');
+    for (const [rad, color] of [[.48, '#d9af68'], [.455, '#a14936'], [.421, '#e6c887'], [.407, '#265854']] as const) {
+      c.fillStyle = color; circle(c, w / 2, h / 2, w * rad); c.fill();
+    }
+    c.fillStyle = '#ccac72';
+    for (let i = 0; i < 24; i++) {
+      const a = i * Math.PI / 12;
+      circle(c, w / 2 + Math.sin(a) * w * .365, h / 2 + Math.cos(a) * h * .365, 1.8); c.fill();
+    }
+    textFit(c, 'SLOP COUNTY', w * .19, h * .25, w * .62, h * .17, { family: F.block, color: '#f9daa1' });
+    c.save(); c.translate(w / 2, h * .54); c.rotate(-.10);
+    c.fillStyle = '#aa4936'; c.fillRect(-w * .33, -h * .105, w * .66, h * .21);
+    textFit(c, 'ADMIT ONE', -w * .30, -h * .095, w * .60, h * .18, { family: F.sign, weight: 900, color: '#fff0c9' });
+    c.restore(); textFit(c, 'EST. 1978', w * .27, h * .68, w * .46, h * .08, { family: F.sign, color: '#e5ca91' });
+    speckle(c, w, h, rngFor('county seal patina'), 1200, .14, .1, 1.8);
+  }, { res: .8 });
+  lm('lm:ticketFin', 96, 320, (c, w, h, L) => {
+    fill(c, w, h, L === 'e' ? '#000' : '#a54330');
+    c.strokeStyle = L === 'e' ? '#bb793c' : '#f1d797'; c.lineWidth = 4; c.strokeRect(6, 5, w - 12, h - 10);
+    for (const [i, letter] of Array.from('TICKETS').entries()) {
+      textFit(c, letter, 10, 10 + i * 42, w - 20, 41, { family: F.block, color: L === 'e' ? '#ffc65e' : '#fff0b5' });
+    }
+  }, { emissive: true, res: .8 });
   lm('lm:cannonPlaque', 512, 192, (c, w, h, L) => {
     fill(c, w, h, L === 'e' ? '#000' : '#6b4a2a');
     if (L === 'e') return;

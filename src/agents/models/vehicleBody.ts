@@ -244,14 +244,16 @@ export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
     const g0 = q[0], g1 = q[1], g2 = tGlass < 1 ? lerp3(q[1], q[2], tGlass) : q[2], g3 = tGlass < 1 ? lerp3(q[0], q[3], tGlass) : q[3];
     const pane = quadG(off3(g0), off3(g1), off3(g2), off3(g3));
     if (cab.solidFrom !== undefined && (f.zb + b.zb) / 2 < cab.solidFrom) mb.body(quadG(off3(q[0]), off3(q[1]), off3(q[2]), off3(q[3]))); else {
-      mb.add(pane, glassColor, ZONE.GLASS, 0);
+      // The rear cabin glass is more absorptive than the front door glass.
+      mb.add(pane, glassColor, ZONE.GLASS, i > 0 ? 0.36 : 0);
       if (tGlass < 1) mb.body(quadG(off3(g3), off3(g2), off3(q[2]), off3(q[3])));
     }
   }
   // windshield and backlight
   const wsB = topAt(cab.ws0);
   const ws: [V3, V3, V3, V3] = inset([[-bHW * 0.95, wsB - 0.01, cab.ws0 - 0.02], [bHW * 0.95, wsB - 0.01, cab.ws0 - 0.02], [rHW * 0.96, cab.y1 - 0.045, cab.ws1 + 0.01], [-rHW * 0.96, cab.y1 - 0.045, cab.ws1 + 0.01]], mb.lod === 2 ? 0.03 : 0.05);
-  mb.add(quadG(...ws), glassColor, ZONE.GLASS, 0);
+  // Glass has no paint mix. Its spare alpha marks the near windscreen for the cabin shading.
+  mb.add(quadG(...ws), glassColor, ZONE.GLASS, mb.lod === 0 ? 1 : 0);
   if (!cab.noRear) {
     const bk: [V3, V3, V3, V3] = inset([[bHW * 0.95, deckAt, cab.bl + 0.02], [-bHW * 0.95, deckAt, cab.bl + 0.02], [-rHW * 0.96, cab.y2 - 0.045, cab.rf1 - 0.01], [rHW * 0.96, cab.y2 - 0.045, cab.rf1 - 0.01]], mb.lod === 2 ? 0.03 : 0.05);
     mb.add(quadG(...bk), glassColor, ZONE.GLASS, 0);

@@ -48,6 +48,7 @@ export function finishTexture() {
 
 export function tileFinish(name: string, glass: number): number {
   if (glass || /^(glassPlain|carWin|solar)$/.test(name)) return Finish.glass;
+  if (/^lm:(midwayLivery|countyMidway|cannonSign|ticketFin|countySeal)$/.test(name)) return Finish.panel;
   if (/^(metal|rust|corrugated|grille|rollup|garage[12]|docks|dcWall|factoryWin)/.test(name)) return Finish.panel;
   if (/brick|cinder|stone/i.test(name)) return Finish.brick;
   if (/siding|trailer|fiveOver|wood|deck/i.test(name)) return Finish.siding;

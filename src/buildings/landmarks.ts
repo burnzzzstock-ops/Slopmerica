@@ -9,6 +9,7 @@ import {
 } from './props';
 import { FAC, FLOOR, WALL, ROOF, block, roofJunk, balconies } from './blocks';
 import { giantCannon } from './comHigh';
+import { midwayCanopy, midwayCourt } from './midway';
 
 export const LANDMARK_FOOTPRINT: Record<LandmarkId, { widthCells: number; depthCells: number }> = {
   slopCannon: { widthCells: 4, depthCells: 4 },
@@ -31,25 +32,24 @@ function slopCannon(g: GenCtx) {
   const { mb, W, D } = g;
   lotPad(g, M('concretePad', 4, 4, 0xd8d0c0));
   // plinth + the cannon itself, aimed over the road
-  mb.box(-10, 10, 0, 1.6, -14, 4, { side: WALL.concrete(0x3a3a3c), top: M('concretePad', 4, 4, 0x8a8680) });
+  mb.box(-10, 10, 0, 1.50, -14, 4, { side: WALL.brickTan(0xb89c83), top: null });
+  mb.box(-10.08, 10.08, 1.5, 1.6, -14.08, 4.08, { side: S('plain',0xcbb99a), top: M('concretePad', 4, 4, 0xaaa08d) });
   // broadside to the street so the silhouette reads; muzzle ends up near x = +7.8
   mb.push().translate(-3, 1.6, 0);
-  giantCannon(g, 0, -4, 3.6, Math.PI / 2);
+  giantCannon(g, 0, -4, 3.6, Math.PI / 2, S('lm:midwayLivery'));
   mb.pop();
   const muzzle = g.em[g.em.length - 1].pos;
   g.em.push({ kind: 'fire', pos: [muzzle[0] + 0.4, muzzle[1] - 0.6, muzzle[2]] });
   // boarding tower beside the muzzle ("GET IN")
   const tx = muzzle[0] + 1.5, tz = 0.5, top = muzzle[1] - 1.6;
-  const steel = M('metal', 2, 2, 0xc6f432);
+  const steel = M('metal', 2, 2, 0x60968a);
   const grate = M('grille', 2, 2, 0x333333);
   for (const [dx, dz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) mb.boxC(tx + dx * 1.2, tz + dz * 1.2, 0.3, 0.3, 0, top, { side: steel, top: null });
   for (let y = 3; y < top; y += 3.5) mb.box(tx - 1.4, tx + 1.4, y, y + 0.25, tz - 1.4, tz + 1.4, { side: grate, top: grate });
   mb.box(tx - 1.4, tx + 1.4, top, top + 0.25, muzzle[2] - 0.8, tz + 1.4, { side: grate, top: grate });
-  // the slogan, big, on a long base facing the road
-  // Leave the admissions window clear of the first word on the street marquee.
-  const signLeft = -8.2, signRight = 14.1;
-  mb.box(signLeft - 0.4, signRight + 0.4, 0, 1.2, 9.5, 11, { side: WALL.concrete(0x2a2a2a), top: M('plain', 2, 2, 0x1a1a1a) });
-  mb.box(signLeft, signRight, 1.2, 1.2 + (signRight - signLeft) * (160 / 1024), 10, 10.4, { f: S('lm:cannonSign'), b: S('lm:cannonSign'), side: M('plain', 2, 2, 0x111111), top: M('plain', 2, 2, 0x111111) });
+  midwayCanopy(mb, tx, tz, top + 3);
+  for(const dx of [-1.16,1.16]) for(const dz of [-1.16,1.16])
+    mb.boxC(tx+dx,tz+dz,.16,.16,top+.21,3.12,steel);
   mb.box(-9, -5, 1.6, 3.1, 4.02, 4.2, { f: S('lm:cannonPlaque'), side: M('plain', 2, 2, 0x6b4a2a), b: null });
   const left = -W / 2 + 1.1, right = left + 5.1, split = left + 3, front = D / 2 - 3.8;
   const shell = M('metalPanel', 6, 3, 0xdab78d), enamel = S('plain', 0x983e35), tin = S('plain', 0xb2b3a8);
@@ -78,6 +78,7 @@ function slopCannon(g: GenCtx) {
   mb.box(split - 0.045, split + 0.045, 0.91, 1.04, front + 1.18, front + 3.03, enamel);
   for (const x of [-W / 2 + 1.2, W / 2 - 1.2]) flagpole(g, x, D / 2 - 1.2, 10, 3);
   for (const x of [-12, 12]) lampPost(g, x, 7.5, 7, 2);
+  midwayCourt(g,left,right,split,front);
   for (let i = 0; i < 4; i++) tree(g, -W / 2 + 3 + i * ((W - 6) / 3), -D / 2 + 2, 0.7);
   g.label = 'The Slop Cannon (GET IN THE CANNON)';
 }

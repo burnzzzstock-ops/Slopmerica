@@ -135,11 +135,11 @@ function sampleScalar(k: [number, number][], e: number) {
 }
 
 // Colors by sun elevation (degrees). Day horizon is replaced by the map's haze color.
-const ZENITH = keys([[-18, 0x010207], [-11, 0x040816], [-6, 0x0e1838], [-2, 0x223470], [2, 0x2f4b8c], [7, 0x3f64a6], [16, 0x4674bb], [35, 0x437ccc], [70, 0x3f7fd4]]);
-const HORIZON = keys([[-18, 0x05070d], [-11, 0x0c0f1a], [-6, 0x2c2a44], [-2, 0x7a5466], [1, 0xc77a5a], [4, 0xe0976a], [9, 0xe6bb94], [18, 0xd4d3cd]]);
+const ZENITH = keys([[-18, 0x010207], [-11, 0x060c18], [-6, 0x172d42], [-2, 0x304c63], [2, 0x416581], [7, 0x477299], [16, 0x4674bb], [35, 0x437ccc], [70, 0x3f7fd4]]);
+const HORIZON = keys([[-18, 0x05070d], [-11, 0x101722], [-6, 0x314859], [-2, 0x657e8b], [1, 0xab9286], [4, 0xd79a74], [9, 0xe6bb94], [18, 0xd4d3cd]]);
 const SUNCOL = keys([[-3, 0xff3a10], [1, 0xff6a2c], [5, 0xff9650], [11, 0xffbf84], [22, 0xffdfbd], [45, 0xfff1e0], [70, 0xfff6ec]]);
 const GLOW = keys([[-12, 0x000000], [-7, 0x2a1420], [-3, 0x9c3c28], [1, 0xff6428], [5, 0xe0783a], [12, 0x5a3a28], [22, 0x000000]]);
-const BELT = keys([[-10, 0x000000], [-4, 0x4a3450], [0, 0x80506a], [5, 0x503a40], [12, 0x000000]]);
+const BELT = keys([[-10, 0x000000], [-4, 0x2b313d], [0, 0x584854], [5, 0x503a40], [12, 0x000000]]);
 const SUN_I: [number, number][] = [[-4, 0], [-1, 0.05], [2, 0.55], [6, 1.5], [14, 2.4], [30, 3.0], [60, 3.25]];
 const HEMI_I: [number, number][] = [[-16, 0.62], [-8, 0.64], [-3, 0.66], [2, 0.8], [10, 0.95], [30, 1.1]];
 const SKY_GAIN: [number, number][] = [[-16, 1.0], [-4, 1.15], [4, 1.3], [20, 1.35]];

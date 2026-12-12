@@ -194,6 +194,13 @@ function shop(g: GenCtx, b: Brand) {
   } else {
     patch(g, -W / 2 + 0.2, W / 2 - 0.2, z1, D / 2, mats.concrete(), 0.1);
   }
+  // The short forecourt has no row of parked cars between the pedestrian gate and the door.
+  if (!g.spots?.some(spot => spot.kind === 'stall')) {
+    g.shopDoor = { x, z: z1 };
+    const concrete = M('concretePad', 1.4, 2, 0xd8d1c5);
+    mb.flat(x - .69, x + .69, z1 + .02, D / 2, .108, concrete);
+    mb.decal('+z', x, .10, z1, 1.10, 2.20, S('doorGlass'), .035);
+  }
   if (dollar && W - bw >= 3.5 && rng.chance(0.6)) {
     // pallets of stock blocking the fire exit
     const cardboard = M('plain', 2, 2, 0xc8a26a);

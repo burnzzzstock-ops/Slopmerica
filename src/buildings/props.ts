@@ -3,7 +3,7 @@
 import type { Emitter, LotSpec, ParkSpot } from '../contracts';
 import type { Rng } from '../core/rng';
 import { hasTile } from '../art';
-import { MB, M, S, rgb, RGB, WHITE, mulRGB, Mat } from './mesh';
+import { MB, M, S, rgb, RGB, WHITE, mulRGB, Mat, type V3 } from './mesh';
 
 export interface GenCtx {
   mb: MB;
@@ -14,6 +14,7 @@ export interface GenCtx {
   em: Emitter[];
   label: string;
   brand?: string;
+  shopDoor?: { x: number; z: number };
   /** pole signs and flagpoles already on the lot (art pass: one tall pole shouting per lot is plenty) */
   tallPoles?: number;
   /**
@@ -525,7 +526,18 @@ export function hoop(g: GenCtx, x: number, z: number) {
 export function mailbox(g: GenCtx, x: number, z: number) {
   const { mb } = g;
   mb.boxC(x, z, 0.1, 0.1, 0, 1.0, { side: M('wood', 4, 4, 0x6a5040), top: null });
-  mb.boxC(x, z, 0.25, 0.5, 1.0, 0.25, M('plain', 2, 2, 0x222222));
+  // Folded-steel rural mailbox. The arched envelope also identifies it from behind the post.
+  const profile = [[-0.135, 1], [0.135, 1], [0.135, 1.14], [0.095, 1.225], [0, 1.26], [-0.095, 1.225], [-0.135, 1.14]];
+  const cap = (depth: number): V3[] => profile.map(([dx, y]) => [x + dx, y, z + depth]);
+  const front = cap(0.25), rear = cap(-0.25), enamel = S('plain', 0x718389);
+  mb.poly(front, S('plain', 0x9ca9a6));
+  mb.poly([...rear].reverse(), enamel);
+  for (let i = 1; i < profile.length; i++) {
+    const j = (i + 1) % profile.length;
+    mb.poly([front[i], rear[i], rear[j], front[j]], enamel);
+  }
+  mb.decal('+z', x, 1.19, z + 0.25, 0.07, 0.018, S('plain', 0x586463), 0.002);
+  mb.decal('+x', z + 0.065, 1.10, x + 0.135, 0.15, 0.036, S('plain', 0xad4034), 0.002);
 }
 
 export function porchSteps(g: GenCtx, x: number, zFront: number, w: number, h: number, mat: Mat = M('concretePad', 4, 4, 0xd0c8b8)) {

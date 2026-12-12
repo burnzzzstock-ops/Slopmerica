@@ -1062,12 +1062,16 @@ export function registerFacades() {
     }
     if (L === 'a') grime(c, w, h, rngFor('mega:g'), 0.4, '40,34,26');
   }, true);
-  // glass curtain walls: 4 bays x 4 floors, 3m x 3.8m
+  // Four office suites across, eight floors vertically. Keep the same atlas footprint.
   const curtain = (name: string, top: string, bot: string, mull: string, spandrel: string, litP: number, warm: boolean, res = 1, glass = 4) =>
     wall(name, 512, 512, (c, w, h, L) => {
       const rw = rngFor(name + ':w');
       const rp = rngFor(name + ':p');
-      for (let j = 0; j < 4; j++) {
+      const floorUse = [0.32, 0.91, 1.16, 0.58, 0.76, 0.27, 1.10, 0.85];
+      const floorOffset = Math.floor(rw.float() * floorUse.length);
+      c.save();
+      c.scale(1, 0.5);
+      for (let j = 0; j < floorUse.length; j++) {
         const y = j * 128;
         if (L === 'a') {
           const g = c.createLinearGradient(0, y, 0, y + 128);
@@ -1079,19 +1083,33 @@ export function registerFacades() {
           c.fillRect(0, y + 100, w, 28);
         }
         for (let i = 0; i < 4; i++) {
-          const lit = rw.float() < litP, part = rw.float(), warmLit = warm && rw.float() < 0.3;
+          const activity = floorUse[(j + floorOffset) % floorUse.length];
+          const lit = rw.float() < litP * activity, part = rw.float(), tone = rw.float();
           const x = i * 128;
           if (L === 'e') {
             if (lit) {
-              litPane(c, x + 3, y + 3, 125 * (part < 0.3 ? 0.5 : 1), 96, warmLit ? '#ffc680' : '#ffd9aa'); // (was #ffe2a8 and a cool #dfe9ff: warm offices)
-              c.fillStyle = 'rgba(0,0,0,0.5)';
-              for (let k = 0; k < 3; k++) c.fillRect(x + 12 + k * 40, y + 60, 26, 30);
+              const width = part < 0.32 ? 58 : 122;
+              const room = tone < (warm ? 0.48 : 0.32) ? '#dfab74' : tone < 0.82 ? '#d8c5a9' : '#b4c3c6';
+              const blind = part > 0.68 ? 24 : 0;
+              litPane(c, x + 3, y + 5 + blind, width, 91 - blind, shade(room, activity < 0.8 ? -0.42 : tone < 0.53 ? -0.16 : -0.04));
+              c.fillStyle = 'rgba(12,19,25,.7)';
+              c.fillRect(x + 62, y + 2, 4, 96);
+              c.fillRect(x + 9, y + 74, 27, 15);
+              if (width > 60) c.fillRect(x + 77, y + 69, 22, 20);
+              c.fillStyle = 'rgba(255,235,202,.38)';
+              c.fillRect(x + 8, y + blind + 12, width - 15, 2);
             }
             continue;
           }
           // subtle per-panel tint variation + reflections
           c.fillStyle = `rgba(255,255,255,${rp.float() * 0.08})`;
           c.fillRect(x, y, 128, 100);
+          const reflection = c.createLinearGradient(x, y, x + 108, y + 35);
+          reflection.addColorStop(0, 'rgba(21,38,54,.16)');
+          reflection.addColorStop(0.65, 'rgba(128,168,186,.02)');
+          reflection.addColorStop(1, 'rgba(195,215,222,.10)');
+          c.fillStyle = reflection;
+          c.fillRect(x + 3, y + 3, 122, 94);
           if (lit) {
             c.fillStyle = 'rgba(255,245,220,0.10)';
             c.fillRect(x, y, 128, 100);
@@ -1102,18 +1120,11 @@ export function registerFacades() {
           for (let i = 0; i <= 8; i++) c.fillRect(i * 64 - 1.5, y, 3, 128);
           c.fillRect(0, y + 99, w, 3);
           c.fillRect(0, y, w, 2);
+          c.fillStyle = 'rgba(18,29,36,.38)';
+          c.fillRect(0, y + 102, w, 4);
         }
       }
-      if (L === 'a') {
-        // big diagonal sky reflection
-        c.fillStyle = 'rgba(255,255,255,0.07)';
-        c.beginPath();
-        c.moveTo(w * 0.1, 0);
-        c.lineTo(w * 0.55, 0);
-        c.lineTo(w * 0.2, h);
-        c.lineTo(-w * 0.25, h);
-        c.fill();
-      }
+      c.restore();
     }, true, res, glass);
   curtain('glassA', '#9fbccc', '#3d5f73', '#c2ccd2', '#42596a', 0.55, false);
   // (glassB is the smoked-glass tower, the SLOP HQ's. It was near-black glass in near-black mullions: on Low, where there is no

@@ -8,7 +8,6 @@ installErrorCapture();
 import { Game } from './game';
 import type { MapId } from './world/maps';
 import type { Mode } from './sim/sim';
-import { debugApi } from './dev/debug';
 import { Hud } from './ui/hud';
 import { showLoading, showTitle, StartChoice } from './ui/title';
 import { autosave, hasCheckpoint, rawSave, saveGame, shelveBrokenSave } from './sim/save';
@@ -43,11 +42,13 @@ async function boot() {
   let game: Game;
   try {
     game = await Game.create(app, { map: choice.map, mode: choice.mode, cityName: choice.cityName, restore: choice.restore });
+    if (choice.visitView) game.rts.setView(...choice.visitView, true);
     autosave(game);
     const hud = new Hud(game, app);
     game.onFrame.push((dt) => hud.update(dt));
     // the hooks the browser tests drive the game through; a player's build has none
     if (DEBUG) {
+      const { debugApi } = await import('./dev/debug');
       (window as any).__game = game;
       (window as any).__dbg = debugApi(game);
     }

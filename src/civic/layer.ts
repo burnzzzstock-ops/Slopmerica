@@ -128,6 +128,10 @@ export class CivicLayer {
     this.status = 'loading';
     (async () => {
       const { json, bin } = await fetchPack<Pack>(base);
+      // The catalogue grate includes a demonstration sapling. The game plants its own maple,
+      // elm or ornamental at each grate, so only the ironwork belongs in the placed fitting.
+      const grate = json.assets['street-tree-grate'];
+      if (grate) for (const lod of grate.lods) lod.prims = lod.prims.filter(p => p.mat !== 'bark' && p.mat !== 'foliage');
       this.source = { pack: json, bin, base };
       this.selectQuality();
       this.status = 'ready';
@@ -204,7 +208,7 @@ export class CivicLayer {
   private lastBlds = -1;
   private refreshT = 0;
 
-  update(dt: number) {
+  update(dt: number, camera = this.g.camera) {
     if (this.status !== 'ready') return;
     const quality = this.g.pendingQuality ?? this.g.q.name;
     if (this.low !== (quality === 'low')) this.selectQuality();
@@ -223,8 +227,7 @@ export class CivicLayer {
       this.place();
       this.lastCam.set(Infinity, 0, 0);
     }
-    const cam = this.g.camera.position;
-    const camera = this.g.camera;
+    const cam = camera.position;
     const rotated = this.low && (1 - Math.abs(this.lastRotation.dot(camera.quaternion)) > 0.00004 ||
       this.lastFov !== camera.fov || this.lastAspect !== camera.aspect);
     if (rotated || cam.distanceToSquared(this.lastCam) > 16) {

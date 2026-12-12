@@ -139,9 +139,9 @@ function mall(g: GenCtx, b: Brand) {
 }
 
 // ------------------------------------------------------------------ flagship
-export function giantCannon(g: GenCtx, x: number, z: number, s: number, yaw = 0.4) {
+export function giantCannon(g: GenCtx, x: number, z: number, s: number, yaw = 0.4, livery?: Mat) {
   const { mb } = g;
-  const iron = M('metal', 2, 2, 0x55565c);
+  const iron = livery ?? M('metal', 2, 2, 0x55565c);
   const brass = M('metal', 2, 2, 0xcaa24a);
   const wood = M('wood', 4, 4, 0x7a4a24);
   mb.push().translate(x, 0, z).rotY(yaw);

@@ -126,13 +126,28 @@ function tower(g: GenCtx, b: Brand, mega: boolean) {
   const perStage = Math.ceil(floors / stages);
   const shaftH = perStage * fh * (stages - 0.2) + 6 - lobby;
   let y = lobby, plate = towerShaft({ x0, x1, z0, z1 }, form);
+  const aluminium = S('plain', hq ? 0x79888e : 0xa1acac);
+  const intake = M('grille', 5, 2, 0x708086);
   if (hq) plate = { x0: plate.x0 + 0.12, x1: plate.x1 - 0.12, z0: plate.z0 + 0.12, z1: plate.z1 - 0.12 };
   let original = { x0, x1, z0, z1 };
   for (let s = 0; s < stages; s++) {
     const fraction = stages === 2 ? shoulderHeight(form) : s === 0 ? shoulderHeight(form) * 0.72 : 0.72 + form.kind * 0.025;
     const y1 = s === stages - 1 ? lobby + shaftH : lobby + Math.round(shaftH * fraction / fh) * fh;
     const { x0: a0, x1: a1, z0: c0, z1: c1 } = plate;
-    block(g, a0, a1, c0, c1, y, y1, fac, { roof: ROOF.flat(0x6a6a6a) });
+    // Raised lips cast a shadow at each setback. Service floors break the run of occupied glass.
+    const band = s < stages - 1 ? Math.min(1.45, (y1 - y) * 0.16) : 0.45;
+    block(g, a0, a1, c0, c1, y, y1 - band, fac, { roof: null });
+    mb.box(a0 - 0.12, a1 + 0.12, y1 - band, y1, c0 - 0.12, c1 + 0.12, {
+      side: s < stages - 1 ? intake : aluminium, top: ROOF.flat(0x6d787a),
+    });
+    // Widely spaced expressed mullions keep the major frontage bays legible from a block away.
+    if (!hq && a1 - a0 > 9 && form.kind % 2 === 0) {
+      const bays = Math.max(2, Math.min(4, Math.floor((a1 - a0) / 4)));
+      for (let i = 1; i < bays; i++) {
+        const ex = a0 + (a1 - a0) * i / bays;
+        for (const ez of [c0, c1]) mb.box(ex - 0.09, ex + 0.09, y, y1 - band, ez - 0.23, ez + 0.23, { side: aluminium, top: aluminium });
+      }
+    }
     // lime edge strips on SLOP HQ
     if (hq) for (const [ex, ez] of [[a0, c1], [a1, c1], [a0, c0], [a1, c0]]) mb.box(ex - 0.12, ex + 0.12, y, y1, ez - 0.12, ez + 0.12, S('neonLime'));
     y = y1;
@@ -160,13 +175,23 @@ function tower(g: GenCtx, b: Brand, mega: boolean) {
     mb.decal('-x', (c0 + c1) / 2, y + 0.3, a0, sd, hq ? ch : sd / 4, S(crownTile), 0.05);
   }
   y += ch + 0.6;
+  let equipmentPlate = plate;
+  // A screened elevator and plant penthouse on broad roofs, offset toward the service core.
+  if (!hq && Math.min(cw, cd) >= 5.5 && form.kind !== 5) {
+    const left = a0 + cw * (form.kind % 2 ? 0.10 : 0.36), right = left + cw * 0.48;
+    const back = c0 + cd * 0.18, front = c0 + cd * 0.72, top = y + Math.min(4.6, cw * 0.30);
+    mb.box(left, right, y, top, back, front, { side: intake, top: null });
+    mb.box(left - 0.12, right + 0.12, top, top + 0.18, back - 0.12, front + 0.12, { side: aluminium, top: ROOF.flat(0x788184) });
+    equipmentPlate = { x0: left, x1: right, z0: back, z1: front };
+    y = top + 0.18;
+  }
   // spire with an aircraft light
   if (mega) {
     mb.lathe((a0 + a1) / 2, (c0 + c1) / 2, [[0.8, y], [0.2, y + 18]], 6, M('metal', 2, 2, 0xc8ccd0));
     mb.boxC((a0 + a1) / 2, (c0 + c1) / 2, 0.6, 0.6, y + 18, 0.6, S('neonRed'));
     if (hq) g.em.push({ kind: 'sparkle', pos: [(a0 + a1) / 2, y + 2, c1] });
   } else {
-    fitPlate(mb, original, plate);
+    fitPlate(mb, original, equipmentPlate);
     roofJunk(g, original.x0, original.x1, original.z0, original.z1, y, 0.3, { masts: 1 });
     mb.pop();
   }

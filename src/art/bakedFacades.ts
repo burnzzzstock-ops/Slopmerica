@@ -3,12 +3,14 @@ import nightUrl from './storefront/night.webp';
 import gymDayUrl from './storefront/fitness-day.webp';
 import gymNightUrl from './storefront/fitness-night.webp';
 import hvacUrl from './bakes/hvac-deck.webp';
+import ticketRoomUrl from './bakes/county-ticket-room.webp';
+import broadleafUrl from './bakes/broadleaf.webp';
 
-const urls = { day: dayUrl, night: nightUrl, gymDay: gymDayUrl, gymNight: gymNightUrl, hvac: hvacUrl };
+const urls = { day: dayUrl, night: nightUrl, gymDay: gymDayUrl, gymNight: gymNightUrl, hvac: hvacUrl, broadleaf: broadleafUrl, ticketRoom: ticketRoomUrl };
 type Bake = keyof typeof urls;
 const images: Partial<Record<Bake, HTMLImageElement>> = {};
 
-/** Decode once for the shared building atlas. Each tile includes a painted fallback. */
+/** Decode the atlas art once before the world is built. Each tile has a painted fallback. */
 export async function loadBakedFacades() {
   await Promise.all((Object.keys(urls) as Bake[]).map(async (layer) => {
     const image = new Image();
@@ -21,6 +23,9 @@ export async function loadBakedFacades() {
     }
   }));
 }
+
+export function broadleafSprays() { return images.broadleaf; }
+export function ticketRoom() { return images.ticketRoom; }
 
 /** The jambs hide portions of one continuous room across both four-metre bays. */
 export function paintShopInterior(ctx: CanvasRenderingContext2D, x: number, emissive: boolean, fitness: boolean) {

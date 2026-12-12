@@ -17,9 +17,9 @@ export const FAC = {
   midrise: (r?: Rng, c: C = WHITE) => M('midrise', 12.8, 12.8, c, { bays: 4, floors: 4, ph: ph(r) }),
   towerResi: (r?: Rng, c: C = WHITE) => M('towerResi', 12.8, 12.8, c, { bays: 8, floors: 4, ph: ph(r) }),
   megablock: (r?: Rng, c: C = WHITE) => M('megablock', 12, 12, c, { bays: 4, floors: 4, ph: ph(r) }),
-  glassA: (r?: Rng, c: C = WHITE) => M('glassA', 12, 15.2, c, { bays: 8, floors: 4, ph: ph(r) }),
-  glassB: (r?: Rng, c: C = WHITE) => M('glassB', 12, 15.2, c, { bays: 8, floors: 4, ph: ph(r) }),
-  glassC: (r?: Rng, c: C = WHITE) => M('glassC', 12, 15.2, c, { bays: 8, floors: 4, ph: ph(r) }),
+  glassA: (r?: Rng, c: C = WHITE) => M('glassA', 12, 30.4, c, { bays: 8, floors: 8, ph: ph(r) }),
+  glassB: (r?: Rng, c: C = WHITE) => M('glassB', 12, 30.4, c, { bays: 8, floors: 8, ph: ph(r) }),
+  glassC: (r?: Rng, c: C = WHITE) => M('glassC', 12, 30.4, c, { bays: 8, floors: 8, ph: ph(r) }),
   officeBand: (r?: Rng, c: C = WHITE) => M('officeBand', 12, 14.4, c, { bays: 8, floors: 4, ph: ph(r) }),
   neon: (r?: Rng, c: C = WHITE) => M('neonFacade', 12, 14, c, { bays: 4, floors: 4, ph: ph(r) }),
   storefront: (r?: Rng, c: C = WHITE, brand?: Brand) => {

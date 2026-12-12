@@ -40,6 +40,16 @@ export class CloudLayer {
           float lit = clamp(1.0 - d2 * 0.8 + (1.0 - d) * 0.3, 0.0, 1.0);
           vec3 base = mix(uSkyCol, vec3(1.0), 0.55);
           vec3 col = mix(base * 0.5, uSunCol * 1.15 + base * 0.2, lit);
+          // A low sun lights the thin, sun-facing edges. Thick cloud bases see the cool sky.
+          vec3 viewRay = normalize(vW - cameraPosition);
+          float twilight = 1.0 - smoothstep(.05, .38, abs(uSunDirW.y));
+          float forward = pow(max(dot(viewRay, normalize(uSunDirW)), 0.0), 3.0);
+          float edge = clamp((d - d2) * 2.8 + (1.0 - d) * .35, 0., 1.);
+          vec3 baseShade = mix(uSkyCol * .58, vec3(.18,.21,.26), .26);
+          vec3 silver = mix(uSunCol, vec3(1.0,.53,.24), .34);
+          vec3 sunset = mix(baseShade, base * .72 + silver * .16, lit * .68);
+          sunset += silver * edge * (.33 + 1.35 * forward);
+          col = mix(col, sunset, twilight * (1.0 - uNight * .85));
           col *= 1.0 - uDark * 0.62;
           col = mix(col, vec3(0.03, 0.035, 0.05), uNight * 0.9);
           col += uFlash * vec3(0.9, 0.92, 1.0);

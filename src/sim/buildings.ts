@@ -21,6 +21,7 @@ import { buildingLod, buildingSilhouette, coarseBuildingShadow, timeBuildingLod,
 import { BuildingClip, addBuildingClipAttribute, constructionHeight } from '../render/buildingClip';
 import { constructionFrame } from '../render/constructionFrame';
 import { scaledTowerModel, towerInstanceScale } from '../render/towerScale';
+import { shopFrontage, shopWalkGeometry } from '../buildings/shopFrontage';
 
 /** a building as saved (see Buildings.serialize) */
 export type BldRow = [string, string, number, number, number, number, number, number, number, string, number, number, number, number, number?, number?, number?, number?, number?, number?, number[]?, number?, string?];
@@ -331,6 +332,9 @@ export class Buildings {
   readonly mesh: THREE.BatchedMesh;
   readonly kitMesh: THREE.BatchedMesh;
   private geoIds = new Map<string, { id: number; model: BuildingModel }>();
+  private shopWalks = new Map<Bld, number[]>();
+  private dirtyWalks = new Set<Bld>();
+  private walkShapes = new Map<boolean, number>();
   /** the dice for what grows where and how (seeded from the county's seed, saved) */
   readonly rng = new Rng(4242);
   private m4 = new THREE.Matrix4();
@@ -352,6 +356,12 @@ export class Buildings {
     this.kit = new Batch(scene, kitMaterial(), 150_000, 600);
     this.mesh = this.main.mesh;
     this.kitMesh = this.kit.mesh;
+    const refreshRoadWalks = (s: {id: number}) => {
+      for (const shop of this.shopWalks.keys()) if (shop.seg === s.id) this.dirtyWalks.add(shop);
+    };
+    net.events.on('segChanged', refreshRoadWalks);
+    net.events.on('segTrimmed', refreshRoadWalks);
+    net.events.on('segRemoved', refreshRoadWalks);
     zones.onCellsLost = (cells) => {
       const ids = new Set(cells.map((c) => c.bld).filter(Boolean));
       for (const id of ids) {
@@ -410,6 +420,7 @@ export class Buildings {
    * off the new pavement; only bulldoze it when there's no room behind.
    */
   private settleAfterWiden(b: Bld) {
+    if (b.model.shopDoor) this.dirtyWalks.add(b);
     if (isZoned(b) && !this.net.segs.has(b.seg)) {
       // its road was split by a new junction: adopt the piece whose new lots lie under it
       const votes = new Map<number, number>();
@@ -515,6 +526,30 @@ export class Buildings {
   updateVisuals(dt: number) {
     this.main.updateGhosts(dt);
     this.kit.updateGhosts(dt);
+    if (this.dirtyWalks.size) {
+      for (const b of this.dirtyWalks) this.updateShopWalk(b);
+      this.dirtyWalks.clear();
+    }
+  }
+
+  private updateShopWalk(b: Bld) {
+    for (const handle of this.shopWalks.get(b) ?? []) this.main.deleteInstance(handle);
+    this.shopWalks.delete(b);
+    if (!b.model.shopDoor || !this.list.has(b.id)) return;
+    const handles: number[] = [];
+    this.shopWalks.set(b, handles);
+    for (const panel of shopFrontage(this.net, b)) {
+      let shape = this.walkShapes.get(panel.rail);
+      if (shape === undefined) {
+        const geometry = withBuildingLodRandom(() => shopWalkGeometry(panel.rail));
+        shape = this.main.addGeometry(geometry, false);
+        geometry.dispose();
+        this.walkShapes.set(panel.rail, shape);
+      }
+      const handle = this.main.addInstance(shape);
+      this.main.mesh.setMatrixAt(handle, panel.matrix);
+      handles.push(handle);
+    }
   }
 
   /** The batch a building's own instance lives in. */
@@ -529,6 +564,7 @@ export class Buildings {
   private tint = new THREE.Color();
 
   private placeInstance(b: Bld, geoId: number) {
+    if (b.model.shopDoor) this.dirtyWalks.add(b);
     const batch = this.batchOf(b);
     b.inst = batch.addInstance(geoId);
     batch.own(b.inst, b.id);
@@ -989,6 +1025,8 @@ export class Buildings {
   demolish(b: Bld, reason = 'bulldozed') {
     if (!this.list.has(b.id)) return;
     this.list.delete(b.id);
+    if (this.shopWalks.has(b)) this.updateShopWalk(b);
+    this.dirtyWalks.delete(b);
     this.hash.remove(b, b.x - b.hw - b.hd, b.z - b.hw - b.hd, b.x + b.hw + b.hd, b.z + b.hw + b.hd);
     for (const c of b.cells) if (c.bld === b.id) c.bld = 0;
     for (const c of this.zones.cellsNear(b.x, b.z, b.hw + b.hd + 6)) if (c.bld === b.id) c.bld = 0;
@@ -1009,6 +1047,7 @@ export class Buildings {
     b.ask = b.brand ?? '';
     const e = this.modelFor(b.zone, b.level, b.w, b.d, b.variant, b.brand);
     b.model = e.model;
+    if (this.shopWalks.has(b) || b.model.shopDoor) this.dirtyWalks.add(b);
     b.label = e.model.label;
     b.cap = capacityFor(b.zone, b.level, b.w * b.d);
     b.levelProgress = 0;

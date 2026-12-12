@@ -50,6 +50,23 @@ try {
   assert.equal(floor.clearedAt(6, 6), 0);
   console.log('OK saturated stands retain unsaturated counts; empty and outside samples stay clear');
 
+  const { Terrain } = await server.ssrLoadModule('/src/world/terrain.ts');
+  const { HALF } = await server.ssrLoadModule('/src/config.ts');
+  // A nonplanar cell distinguishes its submitted diagonal from a bilinear height query.
+  // Sample the same chunk after its geometry changes to a different level of detail.
+  for (const lod of [0, 2, 3]) {
+    const width = 128 / (1 << lod) + 1, spacing = 4 * (1 << lod);
+    const array = new Float32Array(width * width * 3);
+    const at = (i, j, y) => { array[(j*width+i)*3+1] = y; };
+    at(0,0,2); at(1,0,10); at(0,1,14); at(1,1,34);
+    const terrain = { chunks: [{ lod, mesh: { geometry: { attributes: { position: { array } } } } }] };
+    const sample = (u,v) => Terrain.prototype.renderedHeight.call(terrain, -HALF+u*spacing, -HALF+v*spacing);
+    assert.equal(sample(.25,.25), 7);
+    assert.equal(sample(.75,.75), 23);
+    assert.equal(sample(.5,.5), 12);
+  }
+  console.log('OK rendered roots follow both submitted triangle planes at full, middle and coarse detail');
+
 } finally {
   await server.close();
 }

@@ -5,7 +5,7 @@ import { bindAtmos, CLOUD_GLSL, cloudShadowChunk } from '../world/atmos';
 import { bindLamps, CAR_SHEEN, LAMP_PARS } from '../world/nightLights';
 import { atmo } from '../world/seasons';
 import { buildModelLod, modelDef, vehicleDecalAtlas, vehicleModelList, variantsOf, type ModelDef, type ModelLod } from './models/vehicleModels';
-import { CABIN_GLASS, TOURING_FINISH } from './models/vehicleCoachworkShader';
+import { CABIN_GLASS, COMMERCIAL_GLASS, TOURING_FINISH } from './models/vehicleCoachworkShader';
 import type { LampSet, V3 } from './models/vehicleKit';
 import { pickLook, type Look } from './models/vehiclePaint';
 import { WHEEL_GLSL } from './models/vehicleWheel';
@@ -74,7 +74,7 @@ const timeUniform = { value: 0 };
  * One material for every part of every vehicle (paint, glass, trim, tyres, lamps): the geometry says which is which through
  * its vertex attributes (models/vehicleKit.ts), the instance says the paint, finish, age, dirt, lamp state and suspension.
  */
-function vehicleMaterial(touring = false): THREE.MeshPhysicalMaterial {
+function vehicleMaterial(cabin?: 'touring' | 'commercial'): THREE.MeshPhysicalMaterial {
   const material = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.34, metalness: 0.2, clearcoat: 1, clearcoatRoughness: 0.14 });
   material.onBeforeCompile = (shader) => {
     bindAtmos(shader);
@@ -93,7 +93,7 @@ attribute vec3 iPaint; attribute vec4 iLook; attribute vec4 iMisc; attribute vec
 varying vec4 vTint; varying vec4 vLook; varying vec4 vMisc;
 varying vec3 vPaint, vLocal, vVehWorld, vVehWorldNormal, vLocalN;
 varying float vZone; varying vec2 vVehUv;
-${touring ? 'varying vec3 vCabToEye;' : ''}
+${cabin ? 'varying vec3 vCabToEye;' : ''}
 ${WHEEL_GLSL}`)
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
 if (aInfo.y > 0.5) objectNormal = vehicleWheelNormal(objectNormal, iWheel, aInfo.y);`)
@@ -116,7 +116,7 @@ vLocal = transformed; vLocalN = objectNormal;`)
 #endif
   vVehWorld = (modelMatrix * vwp).xyz;
   vVehWorldNormal = normalize(mat3(modelMatrix) * vwn);
-  ${touring ? 'vCabToEye = (cameraPosition - vVehWorld) * mat3(modelMatrix) * mat3(instanceMatrix);' : ''}
+  ${cabin ? 'vCabToEye = (cameraPosition - vVehWorld) * mat3(modelMatrix) * mat3(instanceMatrix);' : ''}
 }`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
@@ -128,7 +128,7 @@ ${LAMP_PARS}
 varying vec4 vTint; varying vec4 vLook; varying vec4 vMisc;
 varying vec3 vPaint, vLocal, vVehWorld, vVehWorldNormal, vLocalN;
 varying float vZone; varying vec2 vVehUv;
-${touring ? 'varying vec3 vCabToEye;' + CABIN_GLASS : ''}
+${cabin ? 'varying vec3 vCabToEye;' + CABIN_GLASS : ''}
 ${CLOUD_GLSL}
 float vehicleHash(vec3 p) { vec3 p3 = fract(p * 0.1031); p3 += dot(p3, p3.zyx + 31.32); return fract((p3.x + p3.y) * p3.z); }
 float vehicleNoise(vec3 p) {
@@ -310,7 +310,7 @@ if (zn < 5.0 || (zn > 12.0 && zn < 13.0) || (zn > 15.0 && zn < 16.0)) {
   float vReflect = max(vGloss * vDark, zn > 14.5 ? 0.65 : 0.0);
   totalEmissiveRadiance += vPool * vReflect * (uCarSheen.x * vUp + uCarSheen.y * pow(vFres, 3.0) + uCarSheen.z * vSide);
 }`)
-      .replace('#include <opaque_fragment>', touring ? TOURING_FINISH + '\n#include <opaque_fragment>' : `
+      .replace('#include <opaque_fragment>', cabin ? (cabin === 'touring' ? TOURING_FINISH : COMMERCIAL_GLASS) + '\n#include <opaque_fragment>' : `
 if (zn >= 1.0 && zn < 2.0) {
   vec3 viewToEye = normalize(cameraPosition - vVehWorld);
   vec3 paneNormal = normalize(vVehWorldNormal);
@@ -345,12 +345,13 @@ if (zn >= 1.0 && zn < 2.0) {
 #include <opaque_fragment>`)
       .replace('#include <lights_fragment_end>', cloudShadowChunk('vVehWorld'));
   };
-  material.customProgramCacheKey = () => touring ? 'aa-vehicle-touring-v1' : 'aa-vehicle-unified-v7';
+  material.customProgramCacheKey = () => cabin ? `aa-vehicle-${cabin}-v1` : 'aa-vehicle-unified-v7';
   return material;
 }
 
 const MATERIAL = vehicleMaterial();
 let touringMaterial: THREE.MeshPhysicalMaterial | undefined;
+let commercialMaterial: THREE.MeshPhysicalMaterial | undefined;
 const PICK_MATERIAL = new THREE.MeshBasicMaterial();
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -367,7 +368,7 @@ interface LodBatch {
   staticStart: number; staticEnd: number;
 }
 interface VariantBatch { id: string; kind: VehicleKind; lamps: LampSet; wheelRadius: number; nearTriangles: number; closeTriangles: number; close?: LodBatch; detailed?: LodBatch; near: LodBatch }
-const STREET_CARS = new Set<VehicleKind>(['sedan', 'hatchback', 'suv', 'minivan', 'pickup', 'police']);
+const STREET_CARS = new Set<VehicleKind>(['sedan', 'hatchback', 'suv', 'minivan', 'pickup', 'police', 'semi', 'boxTruck']);
 interface KindBatch {
   kind: VehicleKind; used: number; free: number[];
   models: readonly ModelDef[];
@@ -570,7 +571,9 @@ export class VehicleRenderer {
   /** Build a model's close-range level of detail (its own mesh): one per frame at most, so a first close-up doesn't stall a frame. */
   private buildClose(vb: VariantBatch, detailed = false): void {
     const m = buildModelLod(vb.kind, VEHICLE_SPECS[vb.kind], vb.id, 0, detailed);
-    const material = detailed && vb.kind === 'suv' ? touringMaterial ??= withVisualRandom(() => vehicleMaterial(true)) : MATERIAL;
+    let material = MATERIAL;
+    if (detailed && vb.kind === 'suv') material = touringMaterial ??= withVisualRandom(() => vehicleMaterial('touring'));
+    if (detailed && (vb.kind === 'semi' || vb.kind === 'boxTruck')) material = commercialMaterial ??= withVisualRandom(() => vehicleMaterial('commercial'));
     const close = makeLod(`vehicle-${vb.id}-${detailed ? 'detail' : 'close'}`, m.geometry, Math.min(this.perKind, detailed ? 12 : 48), true, material);
     close.mesh.onBeforeRender = this.captureCamera;
     this.object.add(close.mesh);
@@ -1028,6 +1031,10 @@ export class VehicleRenderer {
       const length = VEHICLE_SPECS[logical.kind].length;
       const selected = this.presentation ? this.presentationLists.get(logical.kind)! : undefined;
       const detailKind = this.detailedClose && STREET_CARS.has(logical.kind);
+      // The tractor's nose is 8 m ahead of its instance origin. Use its street-facing
+      // envelope so the grille does not drop detail while it is beside the camera.
+      const cabReach = logical.kind === 'semi' || logical.kind === 'boxTruck' ? length * .5 : 0;
+      const streetIn2 = (20 + cabReach) ** 2, streetOut2 = (22 + cabReach) ** 2;
       let farCount = 0, pickCount = 0;
       for (const vb of logical.variants.values()) { if (vb.close) vb.close.count = 0; if (vb.detailed) vb.detailed.count = 0; vb.near.count = 0; }
       for (let j = 0; j < (selected ? selected.length : logical.used); j++) {
@@ -1050,7 +1057,7 @@ export class VehicleRenderer {
           if (d2 > far2) nextLod = 3;
           else if (d2 > near2 * (prev >= 2 ? 0.84 : 1)) nextLod = 2;
           else if (d2 > close2 * (prev <= 0 ? 1 : 0.8)) nextLod = 1;
-          else nextLod = detailKind && detailSlots > 0 && d2 < (prev < 0 ? 22 * 22 : 20 * 20) ? -1 : 0;
+          else nextLod = detailKind && detailSlots > 0 && d2 < (prev < 0 ? streetOut2 : streetIn2) ? -1 : 0;
         }
         batch.lod[i] = nextLod;
         // lod 3 (beyond the cull radius) is a far instance only for the sentinel; the rest are not drawn

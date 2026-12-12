@@ -1121,13 +1121,10 @@ export function registerFacades() {
       for (let j = 0; j < floorUse.length; j++) {
         const y = j * 128;
         if (L === 'a') {
-          const g = c.createLinearGradient(0, y, 0, y + 128);
-          g.addColorStop(0, top);
-          g.addColorStop(1, bot);
-          c.fillStyle = g;
-          c.fillRect(0, y, w, 128);
-          c.fillStyle = spandrel;
-          c.fillRect(0, y + 100, w, 28);
+          // The sky is reflected by the material once across the elevation.
+          // The repeat describes the glass backing and slab, not a second horizon on each floor.
+          fill2(c, 0, y, w, 128, bot);
+          fill2(c, 0, y + 100, w, 28, spandrel);
         }
         for (let i = 0; i < 4; i++) {
           const activity = floorUse[(j + floorOffset) % floorUse.length];
@@ -1141,32 +1138,35 @@ export function registerFacades() {
               litPane(c, x + 3, y + 5 + blind, width, 91 - blind, shade(room, activity < 0.8 ? -0.42 : tone < 0.53 ? -0.16 : -0.04));
               c.fillStyle = 'rgba(12,19,25,.7)';
               c.fillRect(x + 62, y + 2, 4, 96);
-              c.fillRect(x + 9, y + 74, 27, 15);
-              if (width > 60) c.fillRect(x + 77, y + 69, 22, 20);
+              if (tone < .52) { // perimeter desks and monitor, seen through the floor-to-ceiling glass
+                c.fillRect(x + 9, y + 72, 33, 4);
+                c.fillRect(x + 13, y + 76, 3, 15);
+                c.fillRect(x + 20, y + 63, 14, 8);
+              } else if (width > 60) c.fillRect(x + 86, y + 24, 12, 73);
               c.fillStyle = 'rgba(255,235,202,.38)';
               c.fillRect(x + 8, y + blind + 12, width - 15, 2);
             }
             continue;
           }
-          // subtle per-panel tint variation + reflections
-          c.fillStyle = `rgba(255,255,255,${rp.float() * 0.08})`;
-          c.fillRect(x, y, 128, 100);
-          const reflection = c.createLinearGradient(x, y, x + 108, y + 35);
-          reflection.addColorStop(0, 'rgba(21,38,54,.16)');
-          reflection.addColorStop(0.65, 'rgba(128,168,186,.02)');
-          reflection.addColorStop(1, 'rgba(195,215,222,.10)');
-          c.fillStyle = reflection;
-          c.fillRect(x + 3, y + 3, 122, 94);
-          if (lit) {
-            c.fillStyle = 'rgba(255,245,220,0.10)';
-            c.fillRect(x, y, 128, 100);
+          const tint = rp.float();
+          fill2(c, x + 3, y + 3, 122, 94, mix(bot, top, .16 + .58 * tint));
+          const blind = part > .78 ? 51 : part > .57 ? 24 : 0;
+          if (blind) {
+            const cover = part > .89 ? 57 : 118;
+            fill2(c, x + 4, y + 4, cover, blind, mix(top, '#98958c', .43));
+            for (let slat = 7; slat < blind; slat += 8)
+              fill2(c, x + 4, y + slat, cover, 1.5, mix(bot, '#848780', .58));
+            fill2(c, x + 4, y + 4 + blind, cover, 3, mix(bot, '#403f3d', .4));
           }
+          if (tone < .36) fill2(c, x + 76, y + 9, 12, 85, mix(bot, '#333d40', .4));
         }
         if (L === 'a') {
-          c.fillStyle = mull;
-          for (let i = 0; i <= 8; i++) c.fillRect(i * 64 - 1.5, y, 3, 128);
-          c.fillRect(0, y + 99, w, 3);
-          c.fillRect(0, y, w, 2);
+          for (let i = 0; i <= 8; i++) {
+            fill2(c, i * 64 - 2, y, 5, 128, mix(bot, '#283337', .55));
+            fill2(c, i * 64 + 1, y, 1.5, 128, mull);
+          }
+          fill2(c, 0, y + 99, w, 2, mull);
+          fill2(c, 0, y, w, 3, mix(bot, '#333738', .45));
           c.fillStyle = 'rgba(18,29,36,.38)';
           c.fillRect(0, y + 102, w, 4);
         }
@@ -1182,11 +1182,11 @@ export function registerFacades() {
       }
       c.restore();
     }, true, res, glass);
-  curtain('glassA', '#9fbccc', '#3d5f73', '#c2ccd2', '#42596a', 0.55, false);
+  curtain('glassA', '#72838b', '#4d606c', '#91a0a4', '#59666c', 0.55, false);
   // (glassB is the smoked-glass tower, the SLOP HQ's. It was near-black glass in near-black mullions: on Low, where there is no
   // environment to mirror, a black monolith with no floor lines. The glass keeps its smoke but the frames are brushed aluminium.)
-  curtain('glassB', '#56616d', '#161b21', '#8b949b', '#2a3037', 0.5, true, 0.75);
-  curtain('glassC', '#8fc0b0', '#2f5a52', '#b8c8c2', '#34564e', 0.5, false, 0.75);
+  curtain('glassB', '#6a6868', '#44464d', '#8c8880', '#57534e', 0.5, true, 0.75);
+  curtain('glassC', '#708c84', '#42635f', '#88968c', '#505e58', 0.5, false, 0.75);
   // Bronze-rimmed ribbon windows over eight independently occupied office floors.
   wall('officeBand', 512, 512, (c, w, h, L) => {
     const rw = rngFor('officeBand:w');
@@ -1195,12 +1195,12 @@ export function registerFacades() {
     for (let j = 0; j < 8; j++) {
       const y = j * 128;
       if (L === 'a') {
-        fill2(c, 0, y, w, 128, '#aaa697');
-        gradV(c, 0, y + 21, w, 82, '#77878b', '#38454b');
-        c.fillStyle = '#67675c';
+        fill2(c, 0, y, w, 128, '#8c8779');
+        fill2(c, 0, y + 21, w, 82, '#59696e');
+        c.fillStyle = '#6b685e';
         c.fillRect(0, y + 18, w, 5);
         c.fillRect(0, y + 103, w, 3);
-        c.fillStyle = '#cec6ae'; c.fillRect(0, y + 108, w, 4);
+        c.fillStyle = '#a39a87'; c.fillRect(0, y + 108, w, 3);
       }
       for (let suite = 0; suite < 4; suite++) {
         const x = suite * 128, occupied = rw.float() < [.6,.32,.65,.13,.52,.72,.23,.48][j];
@@ -1211,6 +1211,12 @@ export function registerFacades() {
           litPane(c, x + 4, y + 24 + blind, leftOfficeOnly ? 56 : 117, 75 - blind, lamp);
           c.fillStyle = '#000'; c.fillRect(x + 61, y + 23, 4, 80);
         } else if (L === 'a') {
+          fill2(c, x + 4, y + 24, 120, 76, mix('#47585d', '#727b79', blind / 45 + (leftOfficeOnly ? .16 : 0)));
+          // The precast service pier projects past the dark window seals.
+          if (suite % 2 === 0) {
+            fill2(c, x + 1, y, 12, 128, '#8c8779');
+            fill2(c, x + 13, y + 20, 4, 85, '#545453');
+          }
           c.fillStyle = '#797871'; c.fillRect(x + 1, y + 21, 4, 83);
           c.fillRect(x + 61, y + 23, 3, 79);
           c.fillStyle = '#a59f8d'; c.fillRect(x + 4, y + 24, leftOfficeOnly ? 57 : 118, blind);

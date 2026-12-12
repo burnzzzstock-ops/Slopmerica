@@ -538,25 +538,32 @@ export function makeTreeModel(kind: TreeKind, variant: number): THREE.BufferGeom
     case 'redwood': {
       const tall = kind === 'redwood';
       const H = tall ? 36 + rnd() * 8 : 11 + rnd() * 4;
-      const start = tall ? H * 0.4 : 2.2;
-      b.limb(V(0, -0.4, 0), V(0, H, 0), tall ? 1.3 : 0.32, tall ? 0.25 : 0.08, tall ? 9 : 6, tall ? new THREE.Color(0.62, 0.36, 0.26) : bark, reg.bark, 0.08);
+      const start = tall ? H * (.30 + .09 * rnd()) : 2.2;
+      const exposure = tall ? rnd() * Math.PI * 2 : 0;
+      const head = tall ? V(Math.sin(exposure) * 1.15, H, Math.cos(exposure) * 1.15) : V(0, H, 0);
+      b.limb(V(0, -0.4, 0), head, tall ? 1.3 : 0.32, tall ? 0.25 : 0.08, tall ? 9 : 6, tall ? new THREE.Color(0.62, 0.36, 0.26) : bark, reg.bark, 0.08);
       const tiers = tall ? 14 : 10;
       for (let t = 0; t < tiers; t++) {
         const f = t / (tiers - 1);
-        const y = start + f * (H - start - 0.8);
-        const len = (tall ? 4.4 : 3.8) * (1 - f * 0.78) + 0.5;
+        const tier = tall && t > 0 && t < tiers-1 ? f + (rnd()-.5) * .052 : f;
+        const y = start + tier * (H - start - 0.8);
+        const axis = V(head.x * y/H, y, head.z * y/H);
+        // A coast redwood carries its widest boughs partway up the living crown.
+        // Successive whorls vary in depth; the sheltered flank retains longer branches.
+        const radius = tall ? H * .172 * Math.pow(Math.sin(Math.PI*(.12+.85*tier)), .78) * (1-.25*tier) : 3.8*(1-f*.78)+.5;
         const n = 3 + (t % 2);
         const rot = rnd() * Math.PI * 2;
         for (let k = 0; k < n; k++) {
           const a = rot + (k / n) * Math.PI * 2;
-          const dir = V(Math.cos(a), -0.22, Math.sin(a)).normalize();
+          const len = tall ? radius * (.93 + .18*Math.cos(a-exposure) + .18*rnd()) : radius;
+          const dir = V(Math.cos(a), tall ? -.37 + .34*tier + .14*(rnd()-.5) : -.22, Math.sin(a)).normalize();
           const ax = dir.clone().multiplyScalar(len);
           const ay = new THREE.Vector3().crossVectors(dir, V(0, 1, 0)).normalize().multiplyScalar(len * 0.62);
           // card center half a length out from the trunk
-          const c = V(0, y, 0).addScaledVector(dir, len * 0.5);
+          const c = axis.clone().addScaledVector(dir, len * 0.5);
           b.card(c, ax, ay, reg.needles, V(0, y + len * 0.3, 0), WHITE, 1, 0.55);
           // a second, tilted card so tiers don't look paper-thin from the side
-          const ay2 = V(0, 1, 0).multiplyScalar(len * 0.45);
+          const ay2 = V(0, 1, 0).multiplyScalar(len * (tall ? .59 : .45));
           b.card(c.clone().setY(c.y + 0.1), ax, ay2, reg.needles, V(0, y, 0), WHITE, 1, 0.55);
         }
       }

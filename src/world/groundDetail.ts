@@ -14,6 +14,7 @@ import type { ZCell, Zoning } from '../zones/zoning';
 import type { MapData, MapId } from './maps';
 import { Paint, type Terrain } from './terrain';
 import { withVisualRandom } from '../render/visualRandom';
+import { VacantLots } from './vacantLots';
 
 export interface GroundDetailSources {
   roads: RoadNetwork;
@@ -275,6 +276,8 @@ function makeBladeTexture(map: MapId): THREE.CanvasTexture {
 
 /** Three biome draws, one optional cut-edge draw, and a fixed shared budget. */
 export class GroundDetail {
+  private vacant?: VacantLots;
+  private fineDetail: boolean;
   readonly group = new THREE.Group();
   readonly speciesNames: readonly [string, string, string];
   readonly maxInstances: number;
@@ -313,6 +316,7 @@ export class GroundDetail {
   private unsub: (() => void)[] = [];
 
   constructor(private terrain: Terrain, map: MapData, q: Quality, private sources: GroundDetailSources) {
+    this.fineDetail = q.name === 'high' || q.name === 'ultra';
     this.profile = PROFILES[map.def.id];
     this.speciesNames = this.profile.names;
     this.maxInstances = q.name === 'ultra' ? 3600 : q.name === 'high' ? 2600 : q.name === 'medium' ? 1600 : 900;
@@ -397,6 +401,10 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.92, 0.96), gdSnow * 0.88);`
     this.dirty = true;
   }
 
+  setFineDetail(on: boolean) {
+    this.fineDetail = on;
+  }
+
   update(time: number, focus: THREE.Vector3, cameraDistance: number, weather: GroundDetailWeather) {
     this.uniforms.uTime.value = time;
     this.uniforms.uWind.value.copy(weather.wind);
@@ -409,6 +417,14 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.92, 0.96), gdSnow * 0.88);`
     const patchZ = Math.floor(focus.z / (this.spacing * 2));
     const communeStamp = this.sources.communes.list.reduce((n, c) => n + (c.state === 'gone' ? 0 : c.id * 17), 0);
     const stamp = this.terrain.surfaceVersion * 31 + this.sources.zones.version * 17 + this.sources.buildings.list.size * 7 + communeStamp + this.roadRevision + this.terrain.forestFloor.version * 43;
+    if (this.fineDetail && cameraDistance < 240 && this.sources.zones.cells.size && !this.sources.zones.overlayActive) {
+      if (!this.vacant) {
+        this.vacant = withVisualRandom(() => new VacantLots(this.terrain, this.sources.zones));
+        this.group.add(this.vacant.group);
+      }
+      this.vacant.group.visible = true;
+      this.vacant.update(focus.x, focus.z);
+    } else if (this.vacant) this.vacant.group.visible = false;
     const committedChanged = patchX !== this.lastPatchX || patchZ !== this.lastPatchZ || weather.season !== this.lastSeason || stamp !== this.lastStamp;
     const pendingChanged = !!this.refill && (patchX !== this.refill.patchX || patchZ !== this.refill.patchZ || weather.season !== this.refill.season || stamp !== this.refill.stamp);
     if (this.refill && (this.dirty || pendingChanged)) this.refill = null;
@@ -607,6 +623,10 @@ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.9, 0.92, 0.96), gdSnow * 0.88);`
   }
 
   dispose() {
+    if (this.vacant) {
+      this.group.remove(this.vacant.group);
+      this.vacant.dispose();
+    }
     for (const off of this.unsub) off();
     for (const mesh of this.meshes) mesh.geometry.dispose();
     for (const mat of this.materials) mat.dispose();

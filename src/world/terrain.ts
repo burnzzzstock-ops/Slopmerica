@@ -134,6 +134,8 @@ export class Terrain {
   /** Called with the box of every height edit (roads, lots, terraforming), so
    * things standing on the ground (trees) can follow it. */
   onReshape?: (minX: number, minZ: number, maxX: number, maxZ: number) => void;
+  /** Render attachments can follow a chunk when its displayed triangles change. */
+  readonly drawnChunkListeners = new Set<(minX: number, minZ: number, size: number) => void>();
 
   constructor(public map: MapData, renderer: THREE.WebGLRenderer, q: Quality) {
     this.heights = map.heights;
@@ -576,7 +578,10 @@ if (uInfoOn > 0.0) {
         this.markDirty(i, j);
         if (cur < 1.5 || next < 1.5) this.markTex(j);
       }
-      if (d < halfWidth + 2.5 && Number.isNaN(this.roadBed[id])) this.roadBed[id] = target;
+      if (d < halfWidth + 2.5 && Number.isNaN(this.roadBed[id])) {
+        this.roadBed[id] = target;
+        if (this.roadMask[id] && next > target) this.markDirty(i, j);
+      }
       if (d < halfWidth + 2.5 && !this.roadMask[id]) {
         this.roadMask[id] = 1;
         const ch = this.chunks[clamp(Math.floor(j / CQ), 0, CN - 1) * CN + clamp(Math.floor(i / CQ), 0, CN - 1)];
@@ -596,11 +601,15 @@ if (uInfoOn > 0.0) {
     let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
     for (const p of pts) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z); }
     const R = halfWidth + 2.5;
-    this.forEachIn(minX - R, minZ - R, maxX + R, maxZ + R, (_i, _j, x, z, id) => {
+    this.forEachIn(minX - R, minZ - R, maxX + R, maxZ + R, (i, j, x, z, id) => {
       for (let k = 0; k < pts.length - 1; k++) {
         const a = pts[k], b = pts[k + 1], abx = b.x - a.x, abz = b.z - a.z, l2 = abx * abx + abz * abz || 1;
         const t = clamp(((x - a.x) * abx + (z - a.z) * abz) / l2, 0, 1);
-        if (Math.hypot(a.x + abx * t - x, a.z + abz * t - z) < R) { this.roadBed[id] = NaN; return; }
+        if (Math.hypot(a.x + abx * t - x, a.z + abz * t - z) < R) {
+          if (this.heights[id] > this.roadBed[id]) this.markDirty(i, j);
+          this.roadBed[id] = NaN;
+          return;
+        }
       }
     });
   }
@@ -723,6 +732,26 @@ if (uInfoOn > 0.0) {
     ch.mesh.visible = lod !== 3;
     ch.mesh.geometry = ch.geos[lod]!;
     ch.lod = lod;
+    for (const notify of this.drawnChunkListeners) notify(ch.cx * CQ * HM_STEP - HALF, ch.cz * CQ * HM_STEP - HALF, CQ * HM_STEP);
+  }
+
+  /** Height on the two triangles actually submitted at this location, including
+   * smoothed ridge crests and road cuts in the distant mesh. */
+  renderedHeight(x: number, z: number): number {
+    const gx = clamp((x + HALF) / HM_STEP, 0, HM_N - 1.000001);
+    const gz = clamp((z + HALF) / HM_STEP, 0, HM_N - 1.000001);
+    const cx = Math.floor(gx / CQ), cz = Math.floor(gz / CQ), chunk = this.chunks[cz * CN + cx];
+    const step = LOD_STEPS[chunk.lod], n = CQ / step + 1;
+    const u = (gx - cx * CQ) / step, v = (gz - cz * CQ) / step;
+    const i = Math.floor(u), j = Math.floor(v), dx = u - i, dz = v - j;
+    const height = chunk.mesh.geometry.attributes.position.array, offset = 3 * (j * n + i) + 1;
+    const b = height[offset + 3], c = height[offset + 3*n];
+    if (dx + dz <= 1) {
+      const a = height[offset];
+      return a + (b-a)*dx + (c-a)*dz;
+    }
+    const d = height[offset + 3*n + 3];
+    return d + (c-d)*(1-dx) + (b-d)*(1-dz);
   }
 
   // ---------------------------------------------------------------- meshes
@@ -846,7 +875,12 @@ if (uInfoOn > 0.0) {
       for (let ii = 0; ii < n; ii++) {
         const i = ch.cx * CQ + ii * s, j = ch.cz * CQ + jj * s;
         const k = jj * n + ii;
-        let h = H[j * HM_N + i];
+        // Exact saves restore the simulation heightfield after road grading.
+        // Limit just the drawn vertex to its street bed so old fills cannot
+        // come back through the asphalt. Missing and removed beds are NaN.
+        const id = j * HM_N + i;
+        let h = H[id];
+        if (this.roadBed[id] < h) h = this.roadBed[id];
         if (s > 1 && h > WATER - 0.3) {
           // coarse levels skip samples; keep narrow rivers and creeks from vanishing
           // by pulling a vertex down to the waterline if its block holds water

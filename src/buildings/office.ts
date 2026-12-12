@@ -159,12 +159,21 @@ function tower(g: GenCtx, b: Brand, mega: boolean) {
     officeStoreys(g, plate, y, y1 - band, fac, flank, cut);
     const trim = s < stages - 1 ? intake : aluminium;
     officeStoreys(g, {x0:a0-.12,x1:a1+.12,z0:c0-.12,z1:c1+.12}, y1 - band, y1, trim, trim, cut, ROOF.flat(0x6d787a));
-    // Widely spaced expressed mullions keep the major frontage bays legible from a block away.
+    // Continuous projecting blades break up long elevations. They run along the
+    // straight frontage only: a fin placed on a clipped corner used to hang in space.
     if (!hq && a1 - a0 > 9 && form.kind % 2 === 0) {
       const bays = Math.max(2, Math.min(4, Math.floor((a1 - a0) / 4)));
-      for (let i = 1; i < bays; i++) {
-        const ex = a0 + (a1 - a0) * i / bays;
-        for (const ez of [c0, c1]) mb.box(ex - 0.09, ex + 0.09, y, y1 - band, ez - 0.23, ez + 0.23, { side: aluminium, top: aluminium });
+      const halfWidth = form.kind === 2 ? .20 : .12;
+      const projection = form.kind === 2 ? .55 : .38;
+      const reveal = S('plain', form.kind === 4 ? 0x5e5045 : 0x566267);
+      for (const front of [true, false]) {
+        const left = front ? a0 : a0 + cut, right = front ? a1 - cut : a1;
+        for (let i = 1; i < bays; i++) {
+          const ex = left + (right - left) * i / bays;
+          mb.box(ex - halfWidth, ex + halfWidth, y, y1 - band,
+            front ? c1 : c0 - projection, front ? c1 + projection : c0,
+            { f: front ? aluminium : null, b: front ? null : aluminium, l: reveal, r: reveal, top: aluminium });
+        }
       }
     }
     // lime edge strips on SLOP HQ

@@ -59,3 +59,44 @@ export const TOURING_FINISH = /* glsl */ `
     outgoingLight = mix(outgoingLight,reflected,enamel);
   }
 `;
+
+// Only used by nearby PC delivery vehicles. Physical coordinates keep the occupant
+// behind the glass as the camera moves from the front to the side of the cab.
+export const COMMERCIAL_GLASS = /* glsl */ `
+if (zn >= 1.0 && zn < 2.0) {
+  vec3 n = normalize(vVehWorldNormal), toEye = normalize(cameraPosition-vVehWorld);
+  vec3 ray = -normalize(vCabToEye);
+  float tractor = step(12.,vMisc.w);
+  vec3 p = vLocal - vec3(0.,mix(1.6,1.98,tractor),mix(3.72,5.5,tractor));
+  float face = clamp(dot(n,toEye),0.,1.);
+  float daylight = .068 + .053*smoothstep(-.12,.19,ray.y);
+  // Light returns through a side window and falls away into the sleeper.
+  float side = ray.x < 0. ? -1. : 1.;
+  float travel = (side*.98-p.x)/(side*max(abs(ray.x),.001));
+  vec3 exitPoint = p+ray*max(0.,travel);
+  daylight += .10*smoothstep(.04,.3,exitPoint.y)*(1.-smoothstep(.9,1.24,exitPoint.y))
+    * smoothstep(-2.1,-1.7,exitPoint.z)*(1.-smoothstep(-.4,.02,exitPoint.z));
+  vec3 cabin = uGlassHor*vec3(.69,.88,.86)*daylight;
+  float seat = max(cushion(p,ray,vec3(-.53,.20,-1.16),vec3(.36,.52,.16)),
+    cushion(p,ray,vec3(.52,.2,-1.30),vec3(.35,.59,.19)));
+  cabin *= 1.-seat*.41;
+  float jacket = cushion(p,ray,vec3(.52,.22,-.86),vec3(.28,.36,.21));
+  vec3 headCenter=vec3(.51,.69,-.80), headSize=vec3(.112,.147,.13);
+  float head = cushion(p,ray,headCenter,headSize);
+  vec3 h=(p-headCenter)/headSize, d=ray/headSize;
+  float tNear=(-dot(h,d)-sqrt(max(0.,dot(h,d)*dot(h,d)-dot(d,d)*(dot(h,h)-1.))))/dot(d,d);
+  vec3 skinNormal=normalize(h+max(0.,tNear)*d);
+  float light=.27+.63*max(0.,dot(skinNormal,normalize(vec3(-.36,.58,.73))));
+  float hair=smoothstep(.45,.73,skinNormal.y-.23*skinNormal.z);
+  cabin = mix(cabin,uGlassHor*vec3(.032,.045,.054),jacket);
+  vec3 skin=mix(vec3(.113,.087,.069)*light,vec3(.026,.028,.026),hair);
+  cabin = mix(cabin,uGlassHor*skin,head);
+  float dashDepth=(-.34-p.z)/min(-.001,ray.z);
+  vec3 dash=p+ray*max(0.,dashDepth);
+  float dashTop=(1.-smoothstep(-.034,.014,dash.y))*step(0.,dashDepth);
+  cabin=mix(cabin,uGlassHor*vec3(.030,.036,.037),dashTop);
+  vec3 refl=reflectedHemisphere(reflect(-toEye,n));
+  float fresnel=.119+.73*pow(1.-face,4.);
+  outgoingLight=mix(cabin, refl, fresnel)+outgoingLight*.10;
+}
+`;

@@ -11,10 +11,11 @@ try {
   const cover = new Float32Array(heights.length).fill(.25);
   const paint = new Uint8Array(heights.length);
   const roadMask = new Uint8Array(heights.length);
+  const roadBed = new Float32Array(heights.length).fill(NaN);
   const i = 768, j = 768, id = j * HM_N + i;
   for (const def of MAPS) {
     const terrain = Object.assign(Object.create(Terrain.prototype), {
-      heights, cover, paint, roadMask, map:{def},
+      heights, cover, paint, roadMask, roadBed, map:{def},
       pal:Object.fromEntries(Object.entries(def.palette).map(([key,value])=>[key,new THREE.Color(value)])),
     });
     for (let lod = 0; lod < 4; lod++) {
@@ -49,6 +50,18 @@ try {
       assert.deepEqual([...attribute.array.slice(n*n*4,n*n*4+4)],[...attribute.array.slice(0,4)],'skirt copies the adjoining paint contribution');
       assert.equal(heights[id],10);
       assert.equal(paint[id],1);
+      // A saved fill can stand above the road. Only the displayed mesh
+      // follows the bed. Demolition drops the cap without editing the save.
+      roadBed[id] = 9.5;
+      const graded = terrain.buildChunk(chunk,lod);
+      assert.equal(graded.attributes.position.getY(0),9.5);
+      assert.equal(heights[id],10);
+      assert.deepEqual(graded.index.array,plain.index.array);
+      graded.dispose();
+      roadBed[id] = NaN;
+      const cleared = terrain.buildChunk(chunk,lod);
+      assert.deepEqual(cleared.attributes.position.array,plain.attributes.position.array);
+      cleared.dispose();
       plain.dispose();painted.dispose();
     }
   }

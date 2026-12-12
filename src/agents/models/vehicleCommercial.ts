@@ -6,6 +6,7 @@ import { def } from './vehicleRegistry';
 import { addWheel, boxG, cylG, endQuadG, extrudeG, loftG, ModelBuilder, planeG, quadG, sideQuadG, ZONE, type V3, type WheelSpec } from './vehicleKit';
 import { lightBar, roofRack, stacks } from './vehicleParts';
 import { endDecalG, sideDecalG } from './vehicleDecals';
+import { commercialCab, dryVanRails, tractorFairing } from './commercialCab';
 
 const W = (r: number, tw: number, rim: number, style: WheelSpec['style'] = 'steel', spokes = 5, rimColor?: number, dual = false): WheelSpec => ({ r, tw, rim, style, spokes, rimColor, dual });
 type Over = Omit<Partial<CarPlan>, 'cab'> & { cab?: Partial<CarPlan['cab']> };
@@ -107,7 +108,7 @@ const BOX: CarPlan = {
   split: { z: 0.62, color: 0xf2f3f1, zone: 12 },
 };
 function boxExtras(mb: ModelBuilder, b: CarBuild): void {
-  const p = b.plan;
+  if (mb.detailed) commercialCab(mb, b);
   // rear roll-up door: horizontal ribs, a frame and a lift handle
   if (mb.lod < 2) {
     mb.add(endQuadG(-4.006, -1.05, 1.05, 1.02, 3.08), 0xdfe1e0, ZONE.PANEL, 0);
@@ -121,7 +122,6 @@ function boxExtras(mb: ModelBuilder, b: CarBuild): void {
     for (const s of [-1, 1]) mb.add(cylG(0.2, 0.2, 0.8, 10, 'z', s * 0.62, 0.62, 0.3), 0xb9bec2, ZONE.CHROME, 0);
     mb.add(boxG(0.06, 1.6, 0.02, 1.0, 1.9, -4.02), 0x2a2d30, ZONE.STEEL, 0);
   }
-  void p;
 }
 model('boxTruck', 'boxTruck', 'Box truck', 1, BOX, boxExtras);
 model('boxTruck.stepvan', 'boxTruck', 'Step van', 0.6, derive(BOX, {
@@ -391,7 +391,8 @@ const SEMI: CarPlan = {
 };
 function semiTractor(mb: ModelBuilder): void {
   // the roof fairing: an air deflector that rises over the sleeper to the height of the trailer (what makes a tractor look like one)
-  if (mb.lod < 2) mb.body(extrudeG([[5.15, 3.22], [4.0, 3.5], [2.65, 3.95], [2.55, 3.95], [2.55, 3.3], [3.6, 3.32]], 1.9, 'yz', [0, 0, 0]));
+  if (mb.detailed) tractorFairing(mb);
+  else if (mb.lod < 2) mb.body(extrudeG([[5.15, 3.22], [4.0, 3.5], [2.65, 3.95], [2.55, 3.95], [2.55, 3.3], [3.6, 3.32]], 1.9, 'yz', [0, 0, 0]));
   if (mb.lod < 2) for (const sx of [-1, 1]) mb.body(boxG(0.05, 0.8, 1.6, sx * 1.1, 2.7, 3.2)); // cab-side extenders
   if (mb.lod < 2) stacks(mb, 1.0, 1.9, 3.7, 3.85);
   mb.lamps.exhaust.push([1.0, 3.75, 3.85], [-1.0, 3.75, 3.85]);
@@ -428,6 +429,7 @@ function trailer(mb: ModelBuilder, kind: 'van' | 'reefer' | 'tanker' | 'flat'): 
   }
   // van or reefer: a big box, painted (the trailer wears the fleet's colour)
   mb.body(boxG(hw * 2, 2.85, len, 0, 2.55, zc));
+  if (mb.detailed) dryVanRails(mb, hw, z1, z0);
   solid(mb, boxG(hw * 1.5, 0.3, len, 0, 1.0, zc), 0x18191b, ZONE.DARK);
   if (mb.lod < 2) {
     if (mb.close) for (let z = z1 + 0.4; z < z0 - 0.2; z += 0.9) for (const s of [-1, 1]) strip(mb, s * (hw + 0.006), 2.55, z, 2.7, 0.08, 0xc9cdce);
@@ -451,7 +453,11 @@ function trailer(mb: ModelBuilder, kind: 'van' | 'reefer' | 'tanker' | 'flat'): 
   solid(mb, boxG(0.9, 0.9, 0.5, 0, 0.5, z0 - 0.5), 0x26292c, ZONE.STEEL); // landing gear
 }
 function semi(id: string, label: string, weight: number, kind: 'van' | 'reefer' | 'tanker' | 'flat'): void {
-  model(id, 'semi', label, weight, derive(SEMI, {}), (mb) => { semiTractor(mb); trailer(mb, kind); });
+  model(id, 'semi', label, weight, derive(SEMI, {}), (mb, b) => {
+    semiTractor(mb);
+    if (mb.detailed) commercialCab(mb, b);
+    trailer(mb, kind);
+  });
 }
 semi('semi', 'Semi', 1, 'van');
 semi('semi.reefer', 'Refrigerated semi', 0.6, 'reefer');

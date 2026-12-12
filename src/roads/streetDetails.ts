@@ -4,7 +4,7 @@ import { withVisualRandom } from '../render/visualRandom';
 import { lerp, locate, norm, sub, V2 } from '../core/math';
 import type { RoadNetwork, RSeg } from './network';
 import { carriageHalf, ROAD_TYPES } from './roadTypes';
-import { edgeLift, SURF_LIFT, WALK_TOP, ZEBRA_EDGE } from './roadSection';
+import { curbOffset, edgeLift, SURF_LIFT, WALK_TOP, ZEBRA_EDGE } from './roadSection';
 import { litByLamps } from '../world/nightLights';
 import { junctionShape, legPaint, visualTrim } from './roadJunction';
 
@@ -81,6 +81,52 @@ function shelterPanel() {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
   return geo;
+}
+
+/** The powder-coated extrusions, seat boards and fasteners share one opaque draw material. */
+function shelterHardware(foot: boolean) {
+  const parts: THREE.BufferGeometry[] = [], colors: number[] = [];
+  const add = (g: THREE.BufferGeometry, hex: number) => {
+    const color = new THREE.Color(hex), n = g.index?.count ?? g.getAttribute('position').count;
+    for (let i = 0; i < n; i++) colors.push(color.r, color.g, color.b);
+    parts.push(g);
+  };
+  const box = (x: number, y: number, z: number, w: number, h: number, d: number, tint: number, pitch = 0) =>
+    add(new THREE.BoxGeometry(w,h,d).rotateZ(pitch).translate(x,y,z), tint);
+  const alloy = 0xafb7b7, rail = 0x67767b, rubber = 0x374248;
+  if (foot) {
+    box(0,.5,0,.068,1,.068,alloy);
+    box(0,.008,0,.155,.016,.15,rail);
+    for (const end of [-1,1]) add(new THREE.CircleGeometry(.013,6).rotateX(-Math.PI/2)
+      .translate(end*.054,.017,end*.051),0xd9dddc);
+  } else {
+    // Two folded roof pans meet at a raised ridge. Edge channels hide the sheet ends.
+    for (const side of [-1,1]) {
+      box(side*.322,2.37,0,.665,.047,3.26,0x9aa8a9,-side*.085);
+      box(side*.644,2.322,0,.045,.094,3.28,rail);
+      box(side*.664,2.361,0,.018,.021,3.29,alloy);
+    }
+    for (const z of [-1.47,0,1.47]) box(0,2.296,z,1.23,.074,.056,alloy);
+    // The aluminum lightbox wraps both original poster faces. Leave its visible image unchanged.
+    for (const z of [-1.34,1.34]) box(-.53,1.46,z,.092,1.55,.062,alloy);
+    for (const y of [.704,2.216]) box(-.53,y,0,.088,.042,2.65,rail);
+    for (const z of [-1.407,1.407]) for (const y of [.81,2.10]) box(-.53,y,z,.054,.058,.135,rail);
+    for (const z of [-1.34,1.34]) for (const y of [.77,2.15]) for (const side of [-1,1])
+      add(new THREE.CircleGeometry(.014,6).rotateY(side*Math.PI/2).translate(-.53+side*.047,y,z),rubber);
+    for (const z of [-.80,.80]) {
+      box(.12,.396,z,.52,.065,.073,rail);
+      box(-.121,.622,z,.053,.45,.068,rail,.11);
+    }
+    for (let i=0;i<4;i++) {
+      const x = -.105+i*.134;
+      box(x,.463+Math.abs(i-1.4)*.006,0,.120,.048,2.19,[0x9b7151,0xb28b61,0xab825c,0xba956f][i]);
+    }
+    box(-.126,.674,0,.047,.105,2.19,0xa88562,.10);
+    box(-.14,.794,0,.047,.105,2.19,0xb3906c,.10);
+  }
+  const result = mergeSimple(parts);
+  result.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  return result;
 }
 
 /** Road paint uses the driver's right and forward axes. Follow the slope
@@ -174,7 +220,9 @@ export class StreetDetails {
   private readonly pedestrianBulbGeo = new THREE.CircleGeometry(0.13, 8).rotateY(Math.PI).translate(0, 2.75, -0.12);
   private readonly hydrantGeo: THREE.BufferGeometry;
   private readonly mailboxGeo: THREE.BufferGeometry;
-  private readonly shelterGeo: THREE.BufferGeometry;
+  private readonly shelterGeo = shelterHardware(false);
+  private readonly shelterFoot = shelterHardware(true);
+  private readonly shelterMaterial = new THREE.MeshStandardMaterial({vertexColors:true, roughness:.55, metalness:.26});
   private readonly adGeo = shelterPanel();
   private readonly adMat: THREE.MeshBasicMaterial;
 
@@ -204,17 +252,6 @@ export class StreetDetails {
     const mailboxBox = new THREE.BoxGeometry(0.42, 0.36, 0.72).translate(0, 1.08, 0);
     this.mailboxGeo = mergeSimple([mailboxPost, mailboxBox]);
 
-    const shelterParts = [
-      new THREE.BoxGeometry(1.25, 0.12, 3.2).translate(0, 2.35, 0),
-      new THREE.BoxGeometry(0.09, 2.3, 0.09).translate(-0.53, 1.15, -1.45),
-      new THREE.BoxGeometry(0.09, 2.3, 0.09).translate(-0.53, 1.15, 1.45),
-      new THREE.BoxGeometry(0.09, 2.3, 0.09).translate(0.53, 1.15, -1.45),
-      new THREE.BoxGeometry(0.09, 2.3, 0.09).translate(0.53, 1.15, 1.45),
-      new THREE.BoxGeometry(0.6, 0.12, 2.2).translate(0.18, 0.62, 0),
-      new THREE.BoxGeometry(0.12, 0.58, 0.12).translate(0.18, 0.3, -0.82),
-      new THREE.BoxGeometry(0.12, 0.58, 0.12).translate(0.18, 0.3, 0.82),
-    ];
-    this.shelterGeo = mergeSimple(shelterParts);
     this.adMat = new THREE.MeshBasicMaterial({ map: this.makeAdTexture(), toneMapped: false });
     // the crosswalk lines and stop bars are painted on the road, so they take the street lamps' pools like the zebra strip does
     // (unlit they showed up blue in the moonlight beside it)
@@ -261,6 +298,7 @@ export class StreetDetails {
     const hydrants: Placement[] = [];
     const mailboxes: Placement[] = [];
     const shelters: Placement[] = [];
+    const shelterFeet: Placement[] = [];
     const ads: Placement[] = [];
     const textPanels: TextPanel[] = [];
     const wirePositions: number[] = [];
@@ -312,10 +350,21 @@ export class StreetDetails {
           const first = block ? (s0 + s1) * .5 - 6 : s0 + 62 + (seg.id % 3) * 18;
           for (let d = first; d < s1 - (block ? 18 : 34); d += 220) {
             const f = frameAt(seg, d), r = sideAt(f), side = (seg.id & 1) ? 1 : -1;
-            const off = carriageHalf(t) + Math.max(0.7, t.sidewalk * 0.58);
-            const p = { x: f.p.x + r.x * off * side, y: f.y + WALK_TOP, z: f.p.z + r.z * off * side, yaw: yawAt(f) + (side < 0 ? Math.PI : 0) };
+            const off = curbOffset(t) + t.sidewalk * .5;
+            const sx = Math.min(1, (t.sidewalk - .16) / 1.35);
+            const p = { x: f.p.x + r.x * off * side, y: f.y + WALK_TOP, z: f.p.z + r.z * off * side, yaw: yawAt(f) + (side < 0 ? Math.PI : 0), sx };
             shelters.push(p);
             ads.push(p);
+            // The shelter roof and seat stay level; each plumb leg ends at the
+            // individual elevation of the sloping sidewalk below its anchor.
+            const foot = (x: number, z: number, top: number) => {
+              const ground = frameAt(seg, d + side*z).y + WALK_TOP;
+              shelterFeet.push({x:p.x + Math.cos(p.yaw)*x*sx + Math.sin(p.yaw)*z,
+                y:ground, z:p.z - Math.sin(p.yaw)*x*sx + Math.cos(p.yaw)*z,
+                yaw:p.yaw, sx, sy:Math.max(.08,p.y + top - ground)});
+            };
+            for (const z of [-1.47,1.47]) for (const x of [-.53,.53]) foot(x,z,2.31);
+            for (const z of [-.80,.80]) foot(.12,z,.408);
           }
         }
       }
@@ -484,7 +533,8 @@ export class StreetDetails {
     this.pedestrianBulbs = this.addInstances(this.pedestrianBulbGeo, this.signalLight, pedestrianPlacements, false);
     this.addInstances(this.hydrantGeo, this.yellow, hydrants, true);
     this.addInstances(this.mailboxGeo, this.galvanized, mailboxes, true);
-    this.addInstances(this.shelterGeo, this.darkMetal, shelters, true);
+    this.addInstances(this.shelterGeo, this.shelterMaterial, shelters, true);
+    this.addInstances(this.shelterFoot, this.shelterMaterial, shelterFeet, true);
     this.addInstances(this.adGeo, this.adMat, ads, false);
     const textMesh = this.buildTextMesh(textPanels);
     if (textMesh) this.addObject(textMesh);

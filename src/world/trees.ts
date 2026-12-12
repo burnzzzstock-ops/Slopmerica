@@ -150,11 +150,13 @@ export class Trees {
   private shore: Shore;
 
   constructor(private terrain: Terrain, map: MapData, private q: Quality, renderer: THREE.WebGLRenderer) {
+    terrain.drawnChunkListeners.add((x, z, size) => { if (this.slotOf) this.changedGround.push(x, z, size); });
     this.mapId = map.def.id;
     this.shore = new Shore(terrain, map, q);
     this.group.add(this.shore.group);
     this.renderDensity = q.treeDensity;
     this.place(map);
+    this.drawnRootY = new Float32Array(this.n).fill(NaN);
     const atlas = this.foliageAtlas = createFoliageAtlas(renderer);
     const counts = new Array(KINDS.length).fill(0);
     for (let i = 0; i < this.n; i++) counts[this.K[i]]++;
@@ -354,11 +356,15 @@ diffuseColor.rgb *= cloudShade(vTWPos);
 diffuseColor.rgb *= mix(FAR_FOOT, FAR_TOP, vTop);
 diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.88, 0.93), uSnow * 0.55 * vTop * smoothstep(uSnowLine - 30.0, uSnowLine + 60.0, vTWPos.y));`);
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform sampler2D uCanopyDensity;\nvarying vec3 vTWPos;\nvarying float vTop;\nvarying float vK;\nvarying float vSkirt;\nattribute vec2 aSprite;')
+        .replace('#include <common>', '#include <common>\nuniform sampler2D uCanopyDensity;\nvarying vec3 vTWPos;\nvarying float vTop;\nvarying float vK;\nvarying float vSkirt;\nattribute vec3 aSprite;')
+        .replace('#include <uv_vertex>', `#include <uv_vertex>
+#ifdef USE_MAP
+  if (instanceMatrix[0].x < 0.0) vMapUv.x = aSprite.z * 2.0 - vMapUv.x;
+#endif`)
         .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 1.0, 0.0);')
         .replace('#include <project_vertex>', `
 vec4 instP = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
-float sc = length(instanceMatrix[0].xyz);
+float width = length(instanceMatrix[0].xyz);
 vec3 camR = normalize(vec3(viewMatrix[0][0], 0.0, viewMatrix[2][0]));
 vec3 camU = normalize(vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]));
 // looking down on a tree shows its canopy, not its trunk (the side view read
@@ -371,8 +377,8 @@ vSkirt = smoothstep(380.0, 1500.0, length(toCam)) * smoothstep(0.04, 0.46, uv.y)
 float crownWidth = 1.0 + mix(0.12, 0.22, smoothstep(0.23, 0.8, standDensity)) * vSkirt;
 vK = smoothstep(0.34, 0.7, toCam.y / max(length(toCam), 1e-3));
 // side view stands on the base; the top view faces the camera around the canopy centre
-vec3 sideP = instP.xyz + camR * position.x * sc * crownWidth + vec3(0.0, position.y * sc, 0.0);
-vec3 topP = instP.xyz + camR * position.x * sc * crownWidth + camU * (position.y - aSprite.x) * sc + vec3(0.0, aSprite.y * sc, 0.0);
+vec3 sideP = instP.xyz + camR * position.x * width * crownWidth + instanceMatrix[1].xyz * position.y;
+vec3 topP = instP.xyz + camR * position.x * width * crownWidth + camU * (position.y - aSprite.x) * width + instanceMatrix[1].xyz * aSprite.y;
 vec3 wp = mix(sideP, topP, vK);
 vec4 mvPosition = viewMatrix * vec4(wp, 1.0);
 gl_Position = projectionMatrix * mvPosition;
@@ -386,9 +392,11 @@ vTop = smoothstep(0.35, 1.0, uv.y);`);
       const uv = g.getAttribute('uv') as THREE.BufferAttribute;
       for (let i = 0; i < uv.count; i++) uv.setX(i, (ki + uv.getX(i)) / KINDS.length);
       // the quad's middle and the canopy centre, for the top view
-      const spr = new Float32Array(uv.count * 2);
-      for (let i = 0; i < uv.count; i++) { spr[i * 2] = sz.y0 + sz.h / 2; spr[i * 2 + 1] = sz.yc; }
-      g.setAttribute('aSprite', new THREE.BufferAttribute(spr, 2));
+      const spr = new Float32Array(uv.count * 3);
+      for (let i = 0; i < uv.count; i++) {
+        spr[i*3] = sz.y0 + sz.h/2; spr[i*3+1] = sz.yc; spr[i*3+2] = (ki+.5)/KINDS.length;
+      }
+      g.setAttribute('aSprite', new THREE.BufferAttribute(spr, 3));
       const cap = Math.max(100, Math.ceil(share[ki] * q.treeFarCap * 1.3));
       const im = new THREE.InstancedMesh(g, farMat, share[ki] > 0 ? cap : 1);
       im.count = 0;
@@ -779,6 +787,32 @@ vTop = smoothstep(0.35, 1.0, uv.y);`);
   private slots: Int32Array[] = [];
   /** where each tree is drawn: (mesh << 20) | slot, or -1 when it isn't */
   private slotOf?: Int32Array;
+  private changedGround: number[] = [];
+  private readonly drawnRootY: Float32Array;
+
+  private farRootY(i: number) {
+    let y = this.drawnRootY[i];
+    if (Number.isNaN(y)) {
+      y = this.terrain.renderedHeight(this.X[i], this.Z[i]) - .25;
+      this.drawnRootY[i] = y;
+    }
+    return y;
+  }
+
+  private settleDrawnRoots(partial: boolean) {
+    if (!this.changedGround.length) return;
+    const moved: number[] = [], firstFar = this.near.length << 20;
+    for (let j = 0; j < this.changedGround.length; j += 3) {
+      const x = this.changedGround[j], z = this.changedGround[j+1], size = this.changedGround[j+2];
+      this.forCells(x, z, x+size, z+size, i => {
+        if (this.X[i] < x || this.X[i] >= x+size || this.Z[i] < z || this.Z[i] >= z+size) return;
+        this.drawnRootY[i] = NaN;
+        if (partial && this.A[i] && this.slotOf![i] >= firstFar) moved.push(i);
+      });
+    }
+    this.changedGround.length = 0;
+    if (moved.length) this.editDrawn(moved, (matrix, offset, i) => { matrix[offset+13] = this.farRootY(i); });
+  }
 
   /**
    * Edit the drawn instances of some trees in place (hide a cut tree, move one
@@ -879,10 +913,12 @@ vTop = smoothstep(0.35, 1.0, uv.y);`);
     const reframe = lowEye !== this.branchesInRange || (lowEye && eye && (eye.distanceToSquared(this.lastBranchEye) > 32 ** 2 ||
       Math.hypot(aimX - this.lastBranchAim.x, aimZ - this.lastBranchAim.y) > .8));
     if (!this.dirty && !reframe && moved < nearR * 0.2 && Math.abs(camDist - this.lastDist) < this.lastDist * 0.2) {
+      this.settleDrawnRoots(true);
       if (this.recolor) this.recolorStep(8000);
       return;
     }
     this.dirty = false;
+    this.settleDrawnRoots(false); // The full stream will write all visible roots itself.
     this.recolor = false; // a full stream paints every colour anyway
     if (this.slots.length !== this.near.length + this.far.length) this.slots = [...this.near, ...this.far].map((im) => new Int32Array(im.instanceMatrix.count));
     (this.slotOf ??= new Int32Array(this.n)).fill(-1);
@@ -999,10 +1035,13 @@ vTop = smoothstep(0.35, 1.0, uv.y);`);
             const s = this.S[i] * (d > thinStart ? 1.25 : 1);
             const e = im.instanceMatrix.array as Float32Array;
             const o = slot * 16;
-            e[o] = s; e[o + 1] = 0; e[o + 2] = 0; e[o + 3] = 0;
-            e[o + 4] = 0; e[o + 5] = s; e[o + 6] = 0; e[o + 7] = 0;
-            e[o + 8] = 0; e[o + 9] = 0; e[o + 10] = s; e[o + 11] = 0;
-            e[o + 12] = this.X[i]; e[o + 13] = this.Y[i]; e[o + 14] = this.Z[i]; e[o + 15] = 1;
+            // Carry the same root, proportions and lean through the transition. Half turns
+            // reflect the baked crown within its own atlas tile; two triangles still suffice.
+            const w = s * this.Asp[i] * (this.Rt[i] > Math.PI ? -1 : 1), sh = s * (.9 + .2*this.Hue[i]);
+            e[o] = w; e[o + 1] = 0; e[o + 2] = 0; e[o + 3] = 0;
+            e[o + 4] = this.LeanX[i]*sh; e[o + 5] = sh; e[o + 6] = this.LeanZ[i]*sh; e[o + 7] = 0;
+            e[o + 8] = 0; e[o + 9] = 0; e[o + 10] = w; e[o + 11] = 0;
+            e[o + 12] = this.X[i]; e[o + 13] = this.farRootY(i); e[o + 14] = this.Z[i]; e[o + 15] = 1;
             const ca = im.instanceColor!.array as Float32Array;
             ca[slot * 3] = col.r * 1.08; ca[slot * 3 + 1] = col.g * 1.08; ca[slot * 3 + 2] = col.b * 1.08;
           }

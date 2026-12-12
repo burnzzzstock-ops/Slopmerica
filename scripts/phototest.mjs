@@ -42,7 +42,13 @@ for (const [who, opts] of [['desktop', { viewport: { width: 1280, height: 720 } 
   await frames();
 
   await press('.tbtn[data-t="more"]');
+  const annotations = () => page.evaluate(() => {
+    const g = window.__game;
+    return [g.zones.overlayMesh.visible, g.scene.getObjectByName('problem-icons')?.visible];
+  });
+  const visibleBefore = await annotations();
   await press('[data-more="photo"]');
+  check(`${who}: zoning and service badges stay out of the photo`, (await annotations()).every(v => v === false));
   let s = await state();
   check(`${who}: Photo in More starts photo mode, with the HUD hidden but for its bar (toolbar ${s.toolbar}, bar ${s.bar?.vis})`, s.active && s.toolbar === 'hidden' && s.bar?.vis === 'visible', s);
   check(`${who}: the bar fits the screen (${s.bar?.left} to ${s.bar?.right} px, ${s.bar?.h} px tall${phone ? `, buttons ${s.minChip} px tall` : ''})`, !!s.bar && s.bar.left >= 0 && s.bar.right <= opts.viewport.width && s.bar.h <= 130 && (!phone || s.minChip >= 44), s);
@@ -110,6 +116,7 @@ for (const [who, opts] of [['desktop', { viewport: { width: 1280, height: 720 } 
   check(`${who}: game.photo.enter() from code brings the bar up too (photo mode ${s.active ? 'on' : 'off'}, bar ${s.bar?.vis ?? 'not there'})`, s.active && s.bar?.vis === 'visible' && s.toolbar === 'hidden', s);
   const done = await page.evaluate(() => { const b = document.querySelector('.photo-bar [data-pb="exit"]'); return !!b && b.offsetParent !== null && getComputedStyle(b).visibility === 'visible'; });
   await page.evaluate(() => window.__game.photo.exit());
+  check(`${who}: photo exit restores the original map layers`, JSON.stringify(await annotations()) === JSON.stringify(visibleBefore));
   await page.waitForTimeout(150);
   await frames(2);
   s = await state();

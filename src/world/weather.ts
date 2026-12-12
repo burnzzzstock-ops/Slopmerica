@@ -680,7 +680,7 @@ export class WeatherSystem {
     const env = this.ctx.env, moonK = Math.min(1, env.moonLight / 0.9);
     this.cloudKey.copy(env.sunColor).multiplyScalar(1 - env.night * (1 - moonK) * 0.85);
     this.cloudKey.lerp(C_SODIUM, env.night * env.lightPollution * 0.6);
-    this.clouds.update(this.cloudKey, env.fog.color, env.night, Math.min(1, c.dark + env.night * (1 - moonK) * (1 - env.lightPollution) * 0.8), flash);
+    this.clouds.update(this.cloudKey, env.fog.color, env.night, Math.min(1, c.dark + env.night * (1 - moonK) * (1 - env.lightPollution) * 0.8), flash, env.sunElevation);
   }
 
   /** Draw a paused photo using the existing clouds, rain, fog and grade. The

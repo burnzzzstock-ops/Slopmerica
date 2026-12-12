@@ -960,6 +960,57 @@ export function registerFacades() {
     }
     if (L === 'a') grime(c, w, h, rngFor('midrise:g'), 0.25);
   }, true);
+  // Paired apartments, eight storeys high. The bedroom and living-room glass,
+  // the pier between adjacent apartments and the slab are all different widths.
+  for (const loggia of [false, true]) {
+    const name = loggia ? 'towerLoggia' : 'brickLoftBay';
+    wall(name, 384, 768, (c, w, h, L) => {
+      const rooms = rngFor(name + ':rooms');
+      if (L === 'a') {
+        fill(c, w, h, loggia ? '#b3b1a2' : '#927868');
+        if (!loggia) {
+          for (let row = 0; row < h; row += 6) {
+            c.fillStyle = 'rgba(209,186,155,.3)';
+            c.fillRect(0, row, w, .9);
+            for (let x = row % 12 ? 0 : -8; x < w; x += 18) c.fillRect(x, row, .8, 6);
+          }
+        }
+      }
+      for (let j = 0; j < 8; j++) for (let i = 0; i < 2; i++) {
+        const x = i * 192, y = j * 96;
+        const lit = rooms.float() < (j === 2 || j === 6 ? .25 : .55);
+        const light = rooms.pick(['#dcac82', '#e8c39e', '#bdc8cb', '#b29479']);
+        const blind = rooms.float() < .33, reversed = i === 1;
+        if (L === 'a') {
+          c.fillStyle = loggia ? '#404b4d' : '#725d50';
+          c.fillRect(x + 9, y + 8, 166, loggia ? 75 : 65);
+          c.fillStyle = loggia ? '#999c91' : '#b39a82';
+          c.fillRect(x + 7, y + 6, 170, 3);
+        }
+        if (loggia) {
+          win(c, L, x + 20, y + 13, 149, 61, { cols: 3, frameW: 2.2, frame: '#596462', glassTop: '#95aaa7', glassBot: '#4d656b', lit, litCol: light, blinds: blind });
+          if (L === 'a') {
+            const shade = c.createLinearGradient(0, y + 11, 0, y + 35);
+            shade.addColorStop(0, 'rgba(24,35,37,.43)'); shade.addColorStop(1, 'rgba(24,35,37,0)');
+            c.fillStyle = shade; c.fillRect(x + 10, y + 9, 164, 29);
+            c.fillStyle = 'rgba(115,143,139,.53)'; c.fillRect(x + 7, y + 62, 170, 21);
+            c.fillStyle = '#4a5658'; c.fillRect(x + 7, y + 61, 170, 2);
+            for (let bar = 0; bar < 4; bar++) c.fillRect(x + 9 + bar * 55, y + 62, 2, 21);
+            c.fillStyle = '#d0cdbb'; c.fillRect(x, y + 84, 192, 8);
+            c.fillStyle = '#797d72'; c.fillRect(x, y + 92, 192, 4);
+          }
+        } else {
+          const wide = x + (reversed ? 61 : 14), small = x + (reversed ? 14 : 126);
+          win(c, L, wide, y + 13, 105, 55, { cols: 3, frameW: 2.8, frame: '#635e55', glassTop: '#9aacae', glassBot: '#566366', lit, litCol: light, blinds: blind });
+          win(c, L, small, y + 13, 40, 55, { frameW: 2.7, frame: '#655e55', glassTop: '#9aacae', glassBot: '#566366', lit: lit && !blind, litCol: light });
+          if (L === 'a') {
+            c.fillStyle = '#baa38a'; c.fillRect(x + 8, y + 68, 166, 4);
+            c.fillStyle = '#796657'; c.fillRect(x + 9, y + 72, 165, 2);
+          }
+        }
+      }
+    }, true, .65, loggia ? 2 : 0);
+  }
   // towerResi: 4 bays x 4 floors, 3.2m x 3.2m glass + slab edges + balconies
   wall('towerResi', 512, 512, (c, w, h, L) => {
     const rw = rngFor('towerResi:w');
@@ -1119,6 +1170,15 @@ export function registerFacades() {
           c.fillStyle = 'rgba(18,29,36,.38)';
           c.fillRect(0, y + 102, w, 4);
         }
+        // Vertical sun fins on the green curtain wall, paired bronze caps on smoked glass.
+        // Holding the same solid strips dark on the emissive pass keeps their profiles at night.
+        if (name !== 'glassA') for (let bay = 0; bay < 4; bay++) {
+          const x = bay * 128, fin = name === 'glassC';
+          c.fillStyle = L === 'a' ? fin ? '#435b5a' : '#6d685d' : '#000';
+          c.fillRect(x + 1, y, fin ? 9 : 5, 128);
+          c.fillStyle = L === 'a' ? fin ? '#b1c4b7' : '#ab9d84' : '#000';
+          c.fillRect(x + (fin ? 10 : 6), y, fin ? 4 : 2, 128);
+        }
       }
       c.restore();
     }, true, res, glass);
@@ -1127,30 +1187,38 @@ export function registerFacades() {
   // environment to mirror, a black monolith with no floor lines. The glass keeps its smoke but the frames are brushed aluminium.)
   curtain('glassB', '#56616d', '#161b21', '#8b949b', '#2a3037', 0.5, true, 0.75);
   curtain('glassC', '#8fc0b0', '#2f5a52', '#b8c8c2', '#34564e', 0.5, false, 0.75);
-  // officeBand: ribbon windows, 4 bays x 4 floors, 3m x 3.6m
+  // Bronze-rimmed ribbon windows over eight independently occupied office floors.
   wall('officeBand', 512, 512, (c, w, h, L) => {
     const rw = rngFor('officeBand:w');
-    for (let j = 0; j < 4; j++) {
+    c.save();
+    c.scale(1, .5);
+    for (let j = 0; j < 8; j++) {
       const y = j * 128;
       if (L === 'a') {
-        fill2(c, 0, y, w, 128, '#cfc8b8');
-        gradV(c, 0, y + 44, w, 60, '#6c8090', '#1e2a33');
-        c.fillStyle = '#9a9384';
-        for (let i = 0; i <= 8; i++) c.fillRect(i * 64 - 1, y + 44, 2, 60);
-        c.fillStyle = 'rgba(0,0,0,0.25)';
-        c.fillRect(0, y + 104, w, 3);
+        fill2(c, 0, y, w, 128, '#aaa697');
+        gradV(c, 0, y + 21, w, 82, '#77878b', '#38454b');
+        c.fillStyle = '#67675c';
+        c.fillRect(0, y + 18, w, 5);
+        c.fillRect(0, y + 103, w, 3);
+        c.fillStyle = '#cec6ae'; c.fillRect(0, y + 108, w, 4);
       }
-      for (let i = 0; i < 8; i++) {
-        const lit = rw.float() < 0.5;
-        if (L === 'e' && lit) {
-          litPane(c, i * 64 + 2, y + 46, 60, 56, '#ffd8a8'); // (was cool #e4ecff)
-        } else if (L === 'a' && lit) {
-          c.fillStyle = 'rgba(230,230,210,0.35)';
-          c.fillRect(i * 64 + 2, y + 44, 60, 18);
+      for (let suite = 0; suite < 4; suite++) {
+        const x = suite * 128, occupied = rw.float() < [.6,.32,.65,.13,.52,.72,.23,.48][j];
+        const blind = rw.pick([0, 0, 7, 15, 24]);
+        const lamp = rw.pick(['#c5a67e', '#aa997e', '#a7aead', '#9c846e']);
+        const leftOfficeOnly = rw.float() < .43;
+        if (L === 'e' && occupied) {
+          litPane(c, x + 4, y + 24 + blind, leftOfficeOnly ? 56 : 117, 75 - blind, lamp);
+          c.fillStyle = '#000'; c.fillRect(x + 61, y + 23, 4, 80);
+        } else if (L === 'a') {
+          c.fillStyle = '#797871'; c.fillRect(x + 1, y + 21, 4, 83);
+          c.fillRect(x + 61, y + 23, 3, 79);
+          c.fillStyle = '#a59f8d'; c.fillRect(x + 4, y + 24, leftOfficeOnly ? 57 : 118, blind);
         }
       }
     }
-    if (L === 'a') grime(c, w, h, rngFor('officeBand:g'), 0.15);
+    c.restore();
+    if (L === 'a') grime(c, w, h, rngFor('officeBand:g'), 0.10);
   }, true, 0.75, 2);
   // neonFacade: commercial high-rise, 4 bays x 4 floors, 3m x 3.5m, with little signs
   wall('neonFacade', 512, 512, (c, w, h, L) => {

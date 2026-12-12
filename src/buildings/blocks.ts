@@ -16,11 +16,13 @@ export const FAC = {
   podium: (r?: Rng, c: C = WHITE) => M('podium', 16, 4.5, c, { bays: 4, floors: 1, ph: ph(r) }),
   midrise: (r?: Rng, c: C = WHITE) => M('midrise', 12.8, 12.8, c, { bays: 4, floors: 4, ph: ph(r) }),
   towerResi: (r?: Rng, c: C = WHITE) => M('towerResi', 12.8, 12.8, c, { bays: 8, floors: 4, ph: ph(r) }),
+  brickLoft: (phase: number) => M('brickLoftBay', 8.8, 25.6, WHITE, { bays: 2, floors: 8, ph: phase, floorPhase: phase }),
+  loggia: (phase: number) => M('towerLoggia', 10.4, 25.6, WHITE, { bays: 2, floors: 8, ph: phase, floorPhase: phase }),
   megablock: (r?: Rng, c: C = WHITE) => M('megablock', 12, 12, c, { bays: 4, floors: 4, ph: ph(r) }),
   glassA: (r?: Rng, c: C = WHITE) => M('glassA', 12, 30.4, c, { bays: 8, floors: 8, ph: ph(r) }),
   glassB: (r?: Rng, c: C = WHITE) => M('glassB', 12, 30.4, c, { bays: 8, floors: 8, ph: ph(r) }),
   glassC: (r?: Rng, c: C = WHITE) => M('glassC', 12, 30.4, c, { bays: 8, floors: 8, ph: ph(r) }),
-  officeBand: (r?: Rng, c: C = WHITE) => M('officeBand', 12, 14.4, c, { bays: 8, floors: 4, ph: ph(r) }),
+  officeBand: (r?: Rng, c: C = WHITE) => M('officeBand', 12, 28.8, c, { bays: 8, floors: 8, ph: ph(r) }),
   neon: (r?: Rng, c: C = WHITE) => M('neonFacade', 12, 14, c, { bays: 4, floors: 4, ph: ph(r) }),
   storefront: (r?: Rng, c: C = WHITE, brand?: Brand) => {
     const fitness = brand?.kind === 'fitness' || brand?.id === 'planetFatness';
@@ -56,9 +58,10 @@ export const ROOF = {
 };
 
 /** A walled volume with facade on all four sides and optional flat roof + parapet. */
-export function block(g: GenCtx, x0: number, x1: number, z0: number, z1: number, y0: number, y1: number, fac: Mat, o: { side?: Mat; roof?: Mat | null; parapet?: number; cap?: Mat } = {}) {
+export function block(g: GenCtx, x0: number, x1: number, z0: number, z1: number, y0: number, y1: number, fac: Mat, o: { side?: Mat; flank?: Mat; roof?: Mat | null; parapet?: number; cap?: Mat } = {}) {
   const side = o.side ?? fac;
-  g.mb.box(x0, x1, y0, y1, z0, z1, { f: fac, b: side, l: side, r: side, top: null });
+  const flank = o.flank ?? side;
+  g.mb.box(x0, x1, y0, y1, z0, z1, { f: fac, b: side, l: flank, r: flank, top: null });
   if (o.roof !== null) {
     if (o.parapet) g.mb.parapet(x0, x1, z0, z1, y1, o.parapet, o.cap ?? WALL.concrete(0xb8b4ac), o.roof ?? ROOF.flat());
     else g.mb.flat(x0, x1, z0, z1, y1, o.roof ?? ROOF.flat());

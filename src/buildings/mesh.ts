@@ -17,6 +17,7 @@ export interface Mat {
   bays?: number; // snap width to whole bays (tile holds this many)
   floors?: number; // snap height to whole floors
   ph?: number; // phase shift in bays (varies lit-window patterns)
+  floorPhase?: number; // start on a different row of occupied rooms across otherwise similar facades
   ao?: boolean; // ground-contact darkening on walls (default true)
   flipU?: boolean;
   flipV?: boolean;
@@ -269,6 +270,7 @@ export class MB {
     }
     let s0 = smin, tt0 = tmin;
     if (mat.ph) s0 -= mat.ph * (tw / (mat.bays ?? 1));
+    if (mat.floorPhase && mat.floors) tt0 -= mat.floorPhase * th / mat.floors;
     const i0 = Math.floor((smin - s0) / tw + 1e-6), i1 = Math.ceil((smax - s0) / tw - 1e-6);
     const j0 = Math.floor((tmin - tt0) / th + 1e-6), j1 = Math.ceil((tmax - tt0) / th - 1e-6);
     if ((i1 - i0) * (j1 - j0) > 4000) {

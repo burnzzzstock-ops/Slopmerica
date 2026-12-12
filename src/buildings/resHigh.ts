@@ -92,7 +92,7 @@ function midrise(g: GenCtx) {
   const brick = rng.chance(0.5);
   const fac = brick ? FAC.aptBrick(rng) : FAC.midrise(rng, rgb(rng.pick([0xffffff, 0xf0e8dc, 0xe0e4e8])));
   mb.box(x0, x1, 0, lobby, zb, zf, { f: FAC.storefront(rng), side: WALL.concrete(0xc8c0b0), top: null });
-  mb.box(x0 - 0.2, x1 + 0.2, lobby - 0.4, lobby, zb - 0.2, zf + 0.4, M('plain', 2, 2, 0x5a5a5a));
+  mb.box(x0 - 0.2, x1 + 0.2, lobby - 0.4, lobby, zb - 0.2, zf + 0.4, S('plain', 0x5a5a5a));
   const setback = floors > 9 && D >= 16;
   const hLow = setback ? lobby + (floors - 3) * fh : H;
   block(g, x0, x1, zb, zf, lobby, hLow, fac, { parapet: 1, cap: WALL.concrete(0xb8b0a0) });
@@ -131,16 +131,30 @@ function tower(g: GenCtx) {
   const tw = Math.min(W - 3, 22), td = Math.min(D - 3, 18);
   const tx0 = -tw / 2, tx1 = tw / 2, tz1 = zf - (D - td) / 2 + 0.6, tz0 = tz1 - td;
   const glass = rng.chance(0.5);
-  const fac = glass ? FAC.towerResi(rng) : FAC.midrise(rng, 0xf4f0ea);
+  const base = glass ? FAC.towerResi(rng) : FAC.midrise(rng, 0xf4f0ea);
+  const phase = base.ph ?? 0;
+  const brick = form.kind === 0 || form.kind === 4;
+  const rooms = brick ? FAC.brickLoft(phase) : form.kind === 1 || form.kind === 3 ? FAC.loggia(phase) : base;
+  const end = brick ? FAC.aptBrick(undefined, 0xddd2c7) : form.kind === 3 ? FAC.midrise(undefined, 0xd7deda) : rooms;
   const original = { x0: tx0, x1: tx1, z0: tz0, z1: tz1 };
   const shaft = towerShaft({ x0, x1, z0: zb, z1: zf }, form);
-  const crown = glass ? setback(shaft, form) : shaft;
-  if (glass) {
-    const shoulder = P + Math.round(floors * shoulderHeight(form)) * fh;
-    block(g, shaft.x0, shaft.x1, shaft.z0, shaft.z1, P, shoulder, fac);
-    block(g, crown.x0, crown.x1, crown.z0, crown.z1, shoulder, H, fac, { parapet: 1.2, cap: WALL.concrete(0xd8d4cc) });
-  } else {
-    block(g, shaft.x0, shaft.x1, shaft.z0, shaft.z1, P, H, fac, { parapet: 1.2, cap: WALL.concrete(0xd8d4cc) });
+  // A rear terrace preserves the full-height front balcony stack on the masonry type.
+  const terrace = Math.min((shaft.z1 - shaft.z0) * (brick ? .36 : .26), 4.5);
+  const crown = glass ? setback(shaft, form, brick ? 1.45 : 1) : { ...shaft, z0: shaft.z0 + terrace };
+  const shoulder = P + Math.round(floors * shoulderHeight(form)) * fh;
+  const cap = S('plain', brick ? 0xaca59a : 0xd8d4c6);
+  block(g, shaft.x0, shaft.x1, shaft.z0, shaft.z1, P, shoulder, rooms, { flank: end });
+  block(g, crown.x0, crown.x1, crown.z0, crown.z1, shoulder, H, rooms, { flank: end, parapet: 1.2, cap });
+  if (brick) {
+    // The stair enclosure projects from the rear on both sides of the roof terrace.
+    const pier = S('metalPanel', 0x777d77);
+    for (const [plate, foot, head] of [[shaft, P, shoulder], [crown, shoulder, H + 1.2]] as const) {
+      const w = plate.x1 - plate.x0, x = plate.x0 + w * .21;
+      mb.box(x - w * .075, x + w * .075, foot, head, plate.z0 - .4, plate.z0 + .02,
+        { side: pier, b: S('grille', 0x727871), f: null, top: cap });
+    }
+  }
+  if (!glass) {
     mb.push().translate((shaft.x0 + shaft.x1) / 2, 0, (shaft.z0 + shaft.z1) / 2)
       .scale((shaft.x1 - shaft.x0) / tw, 1, (shaft.z1 - shaft.z0) / td)
       .translate(0, 0, -(tz0 + tz1) / 2);
@@ -150,7 +164,7 @@ function tower(g: GenCtx) {
   // mechanical penthouse + crown
   fitPlate(mb, original, crown);
   mb.boxC(0, (tz0 + tz1) / 2, tw * (form.kind === 3 ? 0.72 : 0.5), td * (form.kind === 3 ? 0.32 : 0.5), H, 4, { side: M('grille', 4, 4, 0x9a9690), top: ROOF.flat() });
-  if (rng.chance(0.5)) mb.box(tx0, tx1, H + 1.2, H + 2.2, tz0, tz1, { side: M('plain', 2, 2, 0xe8e4dc), top: null });
+  if (rng.chance(0.5)) mb.box(tx0, tx1, H + 1.2, H + 2.2, tz0, tz1, { side: S('plain', 0xe8e4dc), top: null });
   roofJunk(g, tx0, tx1, tz0, tz1, H, 0.4, { masts: 2 });
   mb.pop();
   mb.decal('+z', 0, P - 1.4, zf + 0.25, Math.min(10, W * 0.5), 1.1, S('apt:' + rng.int(0, APT_NAMES.length - 1)), 0.05);

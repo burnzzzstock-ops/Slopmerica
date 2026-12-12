@@ -6,7 +6,7 @@ import { GenCtx, lotPad, parkingLot, car, tree, shrub, wallSign, poleSign, dish,
 import { FAC, FLOOR, WALL, ROOF, block, roofJunk, capFloors } from './blocks';
 import { signTile as sign } from './comLow';
 import { pickArch } from './archetypes';
-import { towerForm, towerShaft, towerPodium, setback, fitPlate, shoulderHeight } from './towerForm';
+import { towerForm, towerShaft, towerPodium, setback, fitPlate, shoulderHeight, type Plate } from './towerForm';
 import { civicCornice } from './civicCornice';
 
 function pickBrand(g: GenCtx, arch: Archetype): Brand {
@@ -107,6 +107,21 @@ function campus(g: GenCtx, b: Brand) {
   g.label = b.id === 'promptBros' ? 'Prompt Bros Prompt-Engineering Campus' : `${b.name} Campus`;
 }
 
+/** Diagonally opposite clipped corners turn the glazing at the street and at the rear. */
+function officeStoreys(g: GenCtx, p: Plate, y0: number, y1: number, glass: Mat, end: Mat, cut: number, roof?: Mat) {
+  const { x0, x1, z0, z1 } = p;
+  if (!cut) {
+    g.mb.box(x0, x1, y0, y1, z0, z1, { f: glass, b: glass, l: end, r: end, top: roof ?? null });
+    return;
+  }
+  const outline = [[x0,z1], [x1-cut,z1], [x1,z1-cut], [x1,z0], [x0+cut,z0], [x0,z0+cut]];
+  for (let i = 0; i < outline.length; i++) {
+    const [ax,az] = outline[i], [bx,bz] = outline[(i+1) % outline.length];
+    g.mb.poly([[ax,y0,az], [bx,y0,bz], [bx,y1,bz], [ax,y1,az]], ax === bx ? end : glass);
+  }
+  if (roof) g.mb.poly(outline.map(([x,z]) => [x,y1,z]), roof);
+}
+
 // ------------------------------------------------------------------ L4/L5 towers
 function tower(g: GenCtx, b: Brand, mega: boolean) {
   const { mb, rng, W, D } = g;
@@ -118,6 +133,7 @@ function tower(g: GenCtx, b: Brand, mega: boolean) {
   const floors = capFloors(mega ? rng.int(38, 48) + (big ? 8 : 0) : rng.int(16, 26), fh, W, D, 6, mega ? 8 : 6.5);
   const x0 = -W / 2 + 0.8, x1 = W / 2 - 0.8, z0 = -D / 2 + 0.8, z1 = D / 2 - (D >= 16 ? 3 : 1);
   const fac = hq ? FAC.glassB(rng) : rng.pick([FAC.glassA(rng), FAC.glassB(rng), FAC.glassC(rng), FAC.officeBand(rng)]);
+  fac.floorPhase = form.kind;
   const lobby = (form.kind % 2 ? 3 : 2) * FLOOR.shop;
   towerPodium(mb, { x0, x1, z0, z1 }, lobby, FAC.storefront(), FAC.aptBrick(undefined, 0xc6b29a));
   if (!hq && form.kind === 4 && W >= 16) civicCornice(mb, x0, x1, lobby + 0.02, z1 - 0.08);
@@ -128,6 +144,9 @@ function tower(g: GenCtx, b: Brand, mega: boolean) {
   let y = lobby, plate = towerShaft({ x0, x1, z0, z1 }, form);
   const aluminium = S('plain', hq ? 0x79888e : 0xa1acac);
   const intake = M('grille', 5, 2, 0x708086);
+  const clipped = !hq && (form.kind % 2 === 0 || W >= 24 && form.kind === 1);
+  const flank = !hq && form.kind % 3 === 1 && W >= 20 ? FAC.officeBand(undefined, 0xc7c6b6) : fac;
+  flank.floorPhase = fac.floorPhase;
   if (hq) plate = { x0: plate.x0 + 0.12, x1: plate.x1 - 0.12, z0: plate.z0 + 0.12, z1: plate.z1 - 0.12 };
   let original = { x0, x1, z0, z1 };
   for (let s = 0; s < stages; s++) {
@@ -136,10 +155,10 @@ function tower(g: GenCtx, b: Brand, mega: boolean) {
     const { x0: a0, x1: a1, z0: c0, z1: c1 } = plate;
     // Raised lips cast a shadow at each setback. Service floors break the run of occupied glass.
     const band = s < stages - 1 ? Math.min(1.45, (y1 - y) * 0.16) : 0.45;
-    block(g, a0, a1, c0, c1, y, y1 - band, fac, { roof: null });
-    mb.box(a0 - 0.12, a1 + 0.12, y1 - band, y1, c0 - 0.12, c1 + 0.12, {
-      side: s < stages - 1 ? intake : aluminium, top: ROOF.flat(0x6d787a),
-    });
+    const cut = clipped ? Math.min(a1 - a0, c1 - c0) * .23 : 0;
+    officeStoreys(g, plate, y, y1 - band, fac, flank, cut);
+    const trim = s < stages - 1 ? intake : aluminium;
+    officeStoreys(g, {x0:a0-.12,x1:a1+.12,z0:c0-.12,z1:c1+.12}, y1 - band, y1, trim, trim, cut, ROOF.flat(0x6d787a));
     // Widely spaced expressed mullions keep the major frontage bays legible from a block away.
     if (!hq && a1 - a0 > 9 && form.kind % 2 === 0) {
       const bays = Math.max(2, Math.min(4, Math.floor((a1 - a0) / 4)));

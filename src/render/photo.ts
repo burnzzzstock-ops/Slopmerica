@@ -27,6 +27,7 @@ export class PhotoMode {
   private hud: HTMLElement | null = null;
   private hudVisibility = '';
   private controlsWereEnabled = true;
+  private hiddenAnnotations: THREE.Object3D[] = [];
 
   constructor(private g: Game) {}
 
@@ -38,6 +39,12 @@ export class PhotoMode {
     this.fov = g.camera.fov; this.hour = g.hour; this.weather = null;
     this.focusDistance = g.rts.distance; this.tilt = g.post.tiltShift ? g.post.tiltStrength : 0;
     this.controlsWereEnabled = g.rts.enabled; g.rts.enabled = false;
+    // The zoning grid and need badges are world meshes, outside the DOM HUD.
+    // Remember only visible ones so an already hidden layer stays hidden.
+    g.scene.traverseVisible(obj => {
+      if (obj.userData.mapAnnotation) this.hiddenAnnotations.push(obj);
+    });
+    for (const obj of this.hiddenAnnotations) obj.visible = false;
     this.hud = g.container.querySelector('.hud');
     if (this.hud) { this.hudVisibility = this.hud.style.visibility; this.hud.style.visibility = 'hidden'; }
     this.active = true;
@@ -48,6 +55,8 @@ export class PhotoMode {
     if (!this.active) return;
     this.active = false; this.listeners?.abort(); this.keys.clear();
     if (this.hud) this.hud.style.visibility = this.hudVisibility;
+    for (const obj of this.hiddenAnnotations) obj.visible = true;
+    this.hiddenAnnotations.length = 0;
     const g = this.g; g.rts.enabled = this.controlsWereEnabled;
     g.civic.update(0, g.camera);
     this.frameTraffic(g.camera, g.rts.target, g.rts.distance);

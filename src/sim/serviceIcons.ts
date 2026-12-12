@@ -293,6 +293,7 @@ export class ProblemIcons {
     });
     this.mesh = new THREE.Mesh(this.geo, this.mat);
     this.mesh.name = 'problem-icons';
+    this.mesh.userData.mapAnnotation = true;
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 20;
     scene.add(this.mesh);

@@ -175,6 +175,7 @@ export class Zoning {
     this.overlayMesh = new THREE.InstancedMesh(g, mat, this.capacity);
     this.overlayMesh.count = 0;
     this.overlayMesh.renderOrder = 3;
+    this.overlayMesh.userData.mapAnnotation = true;
     this.overlayMesh.frustumCulled = false;
     scene.add(this.overlayMesh);
 

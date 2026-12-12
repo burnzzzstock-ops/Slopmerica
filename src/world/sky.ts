@@ -572,7 +572,10 @@ export class Environment {
     this.horizon.multiplyScalar(gain);
     const glow = this.skyU.uGlow.value as THREE.Color;
     const belt = this.skyU.uBelt.value as THREE.Color;
-    sampleKeys(GLOW, elev, glow).multiplyScalar(clear * (1 - this.smoke * 0.5) * 0.9);
+    // After sunset only a narrow strip near the sun stays warm. Keep the
+    // atmospheric fill blue while the street lamps and interiors come on.
+    const sunset = THREE.MathUtils.smoothstep(elev, -5, .5);
+    sampleKeys(GLOW, elev, glow).multiplyScalar(clear * (1 - this.smoke * 0.5) * (.055 + .845 * sunset));
     sampleKeys(BELT, elev, belt).multiplyScalar(clear * 0.8);
 
     // moonlit night sky + light pollution glow
@@ -581,9 +584,9 @@ export class Environment {
     addScaled(this.horizon, this.tmp.setRGB(0.02, 0.028, 0.05), illum * moonUp * this.night * clear);
     const smog = THREE.MathUtils.clamp(this.smog, 0, 1);
     const lp = THREE.MathUtils.clamp(this.lightPollution, 0, 1);
-    addScaled(this.horizon, C_LP, lp * this.night * 0.2);
-    addScaled(this.zenith, C_LP, lp * this.night * 0.055);
-    addScaled(this.horizon, C_LP, lp * this.night * .08);
+    const sodium = lp * this.night * THREE.MathUtils.smoothstep(-elev, 4, 11);
+    addScaled(this.horizon, C_LP, sodium * .28);
+    addScaled(this.zenith, C_LP, sodium * .055);
 
     // ---- weather tints
     const lumH = this.horizon.r * 0.3 + this.horizon.g * 0.59 + this.horizon.b * 0.11;
@@ -679,7 +682,11 @@ export class Environment {
 
     // ---- fog: matches the horizon so the far world melts into the sky
     this.fog.color.copy(this.horizon);
-    this.fog.density = this.def.sky.fogDensity * this.fogMul * (1 + this.haze * .6 + smog * 1.4);
+    // Broader skyline separation at low solar angles. The existing height
+    // fog still handles valley mist. Do not add more haze in dense weather.
+    const dusk = THREE.MathUtils.smoothstep(elev, -11, -5) * (1 - THREE.MathUtils.smoothstep(elev, 0, 10));
+    const haze = this.def.sky.fogDensity * this.fogMul * (1 + this.haze * .6 + smog * 1.4);
+    this.fog.density = Math.max(haze, dusk * (.00036 + .0007 * lp));
     this.fog.mist = this.mist + smog * .45;
     this.fog.mistHeight = THREE.MathUtils.lerp(this.mistHeight, 110, smog * .65);
     this.fog.pack();
@@ -704,7 +711,7 @@ export class Environment {
     u.uHorizonFog.value = 0.05 + Math.min(0.25, this.mist * 0.03 + oc * 0.04 + this.smoke * 0.1 + this.whiteout * 0.12);
 
     this.starU.uTime.value = this.time;
-    this.starU.uVis.value = starVis * (1 - lp * .35) * (1 - smog * .6);
+    this.starU.uVis.value = starVis * (1 - lp * .35) * (1 - smog * .6) * THREE.MathUtils.smoothstep(-elev, 3, 8);
     this.starU.uLimit.value = lp * 0.8;
 
     // what wet ground reflects

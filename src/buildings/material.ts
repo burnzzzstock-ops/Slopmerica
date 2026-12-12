@@ -3,7 +3,7 @@
 // screens, lamps) faded in by setBuildingNight().
 import * as THREE from 'three';
 import { atlasTextures } from '../art';
-import { finishClasses } from '../art/atlas';
+import { finishClasses, T } from '../art/atlas';
 import { FINISH_PARS, FINISH_VERTEX, finishTexture, shadeFinish } from '../art/surfaceDetail';
 import { GLOW } from '../config';
 import { bindLamps, LAMP_PARS, lampAdd } from '../world/nightLights';
@@ -11,6 +11,14 @@ import { atmo } from '../world/seasons';
 
 let material: THREE.MeshStandardMaterial | null = null;
 let night = 0;
+
+// Eight floors and eight panes on each of the three curtain wall sheets.
+// Read their packed bounds once, including the sheet offset on U. This also
+// handles smaller atlas layouts and partial bays at chamfered corners.
+function paneGrid(name: string) {
+  const t = T(name);
+  return new THREE.Vector4(t.u0, t.v0, 8 / (t.u1 - t.u0), 8 / (t.v1 - t.v0));
+}
 
 /**
  * Glass towers (art tiles flagged `glass`, see GLASS_U in art/atlas.ts) mirror the sky. Dark tinted glass under a diffuse
@@ -62,6 +70,7 @@ export function buildingMaterial(): THREE.MeshStandardMaterial {
       sh.uniforms.tFinish = { value: finishTexture() };
       bindLamps(sh);
       Object.assign(sh.uniforms, GLASS, { uGlassTop: atmo.uGlassTop, uGlassHor: atmo.uGlassHor, uGlassSun: atmo.uGlassSun, uFill: atmo.uFill });
+      sh.uniforms.uOfficePanes = { value: ['glassA', 'glassB', 'glassC'].map(paneGrid) };
       // the pools of light at night (world/nightLights.ts): lot paving and the foot of the walls
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nattribute float ambientVisibility;\nvarying float vAmbientVisibility;\nvarying vec3 vLampW;\nvarying float vLampH, vFinishWear;')
@@ -79,7 +88,7 @@ export function buildingMaterial(): THREE.MeshStandardMaterial {
         .replace('#include <lights_physical_fragment>', `${lampAdd('vLampW', 'clamp(1.0 - vLampH / 3.5, 0.0, 1.0)')}\n#include <lights_physical_fragment>`)
         .replace('#include <common>', `#include <common>\nvarying vec3 vLampW;\nvarying float vLampH;\n${LAMP_PARS}`)
         .replace('#include <common>', `#include <common>\nuniform sampler2D satMap, satEmi, tFinishClasses;\n${FINISH_PARS}`)
-        .replace('#include <common>', '#include <common>\nuniform vec4 uGlass;\nuniform float uFillK;\nuniform vec3 uGlassTop, uGlassHor, uGlassSun, uFill;')
+        .replace('#include <common>', '#include <common>\nuniform vec4 uGlass, uOfficePanes[3];\nuniform float uFillK;\nuniform vec3 uGlassTop, uGlassHor, uGlassSun, uFill;')
         .replace(
           '#include <map_fragment>',
           `float glassK = 0.0, surfaceClass = 0.0;
@@ -102,6 +111,40 @@ export function buildingMaterial(): THREE.MeshStandardMaterial {
   float eBand = floor(vEmissiveMapUv.x);
   vec2 eUv = vec2(vEmissiveMapUv.x - eBand, vEmissiveMapUv.y);
   vec4 emissiveColor = mix(texture2D(emissiveMap, eUv), texture2D(satEmi, eUv), step(1.5, eBand) * step(eBand, 2.5));
+  #ifdef USE_ENVMAP
+    // Keep the original atlas occupancy. Rays through a lit bay now hit
+    // either the back wall, the ceiling, or a shaded partition. A window
+    // and its neighbour share a 3 m suite. Fade before panes go subpixel.
+    if (glassK > .99 && abs(finishWN.y) < .2) {
+      vec2 bay = vec2(-1.);
+      for (int i = 0; i < 3; ++i) {
+        vec2 q = (vEmissiveMapUv - uOfficePanes[i].xy) * uOfficePanes[i].zw;
+        if (min(q.x, q.y) >= 0. && max(q.x, q.y) <= 8.) bay = q;
+      }
+      if (bay.x >= 0.) {
+        vec3 sight = vLampW - cameraPosition;
+        float front = max(.2, -dot(sight, finishWN));
+        vec2 slope = vec2(dot(sight.xz, vec2(finishWN.z, -finishWN.x)), sight.y) / front;
+        vec2 room = vec2(fract(bay.x * .5), (fract(bay.y) - .22) / .77);
+        vec2 wall = mix(room, 1. - room, step(vec2(0.), slope)) / max(abs(slope), vec2(.00001));
+        float depth = clamp(min(wall.x, wall.y), 0., 1.);
+        vec2 hit = room + depth * slope;
+        float detail = 1. - smoothstep(100., 340., length(sight));
+        float ceiling = smoothstep(.96, 1., hit.y);
+        float shade = mix(.36, .78, smoothstep(.9, 1., depth)) + .43 * ceiling;
+        // Bare fluorescent strips and the occasional dark office partition
+        // slide behind the stationary mullions as the camera moves past.
+        float strip = (1. - smoothstep(.02, .065, abs(hit.x - .53))) * ceiling;
+        float frame = smoothstep(.015, .09, min(fract(bay.x), 1. - fract(bay.x)));
+        float solidAngle = front / max(length(sight), .2);
+        float roomLight = mix(.61, (shade + strip) * (.37 + .63 * frame), detail);
+        emissiveColor.rgb *= vec3(1.16,.92,.66) * roomLight * (.58 + .42 * solidAngle);
+        // Cool spandrels between floors, moderate the baked white reflection
+        // below eye level where a real facade mirrors the street.
+        diffuseColor.rgb *= mix(.55, .88, smoothstep(-.38, .2, slope.y));
+      }
+    }
+  #endif
   totalEmissiveRadiance *= emissiveColor.rgb;
 #endif`,
         )

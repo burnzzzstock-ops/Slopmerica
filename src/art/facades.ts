@@ -868,35 +868,31 @@ export function registerFacades() {
     }
     if (L === 'a') grime(c, w, h, rngFor('aptSiding:g'), 0.08);
   }, true);
-  // fiveOver: 4 bays x 4 floors, 3.2m x 3.2m, the colorful fiber-cement panels
+  // Four residential bays by four floors. The accent runs up one stack of apartments.
   wall('fiveOver', 512, 512, (c, w, h, L) => {
     const rw = rngFor('fiveOver:w');
     const rp = rngFor('fiveOver:p');
     if (L === 'a') {
-      fill(c, w, h, '#9a9c9a');
-      const pal = ['#e07a3f', '#2a9d8f', '#3a3a3c', '#e9e2d0', '#d9b43f', '#6d7278', '#b5563a', '#e9e2d0', '#3a3a3c'];
-      // vertical panel stacks of random widths
-      let x = 0;
-      while (x < w) {
-        const pw = [32, 64, 64, 96, 128][Math.floor(rp.float() * 5)];
-        let y = 0;
-        while (y < h) {
-          const ph = [64, 128, 128, 256][Math.floor(rp.float() * 4)];
-          c.fillStyle = pal[Math.floor(rp.float() * pal.length)];
-          c.fillRect(x, y, pw, ph);
-          c.strokeStyle = 'rgba(0,0,0,0.25)';
-          c.lineWidth = 1.5;
-          c.strokeRect(x + 0.75, y + 0.75, pw - 1.5, ph - 1.5);
-          y += ph;
-        }
-        x += pw;
+      fill(c, w, h, '#b8b0a2');
+      c.fillStyle = '#aaa79c';
+      c.fillRect(0, 0, 128, h);
+      c.fillStyle = '#967b69';
+      c.fillRect(256, 0, 128, h);
+      // Fiber-cement plank laps and narrow expansion joints continue behind the windows.
+      for (let y = 0; y < h; y += 13) {
+        c.fillStyle = 'rgba(53,47,43,.20)';
+        c.fillRect(0, y, w, 1.5);
+        c.fillStyle = 'rgba(244,232,214,.27)';
+        c.fillRect(0, y + 1.5, w, 1);
       }
-      speckle(c, w, h, rp, 3000, 0.06, 0.05, 1.5);
+      c.fillStyle = '#817d74';
+      for (let x = 0; x < w; x += 128) c.fillRect(x, 0, 2, h);
+      speckle(c, w, h, rp, 2400, 0.04, 0.04, 1.2);
     }
     for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) {
       const x = i * 128 + 28, y = j * 128 + 22;
       const lit = rw.float() < 0.5, col = litColor(rw), juliet = rw.float() < 0.4;
-      win(c, L, x, y, 72, 92, { cols: 2, rows: 1, lit, litCol: col, frame: '#202224', blinds: rw.float() < 0.4, sill: null });
+      win(c, L, x, y, 72, 92, { cols: 2, rows: 1, lit, litCol: col, frame: '#484b49', frameW: 3.5, glassTop: '#87949b', glassBot: '#435058', blinds: rw.float() < 0.4, sill: '#77776e' });
       if (L === 'a' && juliet) {
         c.fillStyle = '#111';
         c.fillRect(x - 4, y + 60, 80, 3);

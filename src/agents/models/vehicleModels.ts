@@ -41,9 +41,9 @@ export function variantsOf(kind: VehicleKind): ModelDef[] { return DEFS.filter((
 
 export interface ModelLod { geometry: THREE.BufferGeometry; lamps: LampSet; wheelRadius: number; triangles: number }
 /** Build one level of detail of one model: 0 close, 1 near, 2 far. The renderer builds close on demand and far once per kind. */
-export function buildModelLod(kind: VehicleKind, s: VehicleDimensions, id: string | undefined, lod: 0 | 1 | 2): ModelLod {
+export function buildModelLod(kind: VehicleKind, s: VehicleDimensions, id: string | undefined, lod: 0 | 1 | 2, detailed = false): ModelLod {
   const d = (id ? modelDef(id) : undefined) ?? variantsOf(kind)[0];
-  const mb = new ModelBuilder(lod, s.length, s.width, s.height);
+  const mb = new ModelBuilder(lod, s.length, s.width, s.height, detailed && lod === 0);
   const wheelRadius = d.build(mb);
   const geometry = mb.finish();
   return { geometry, lamps: mb.lamps, wheelRadius, triangles: triCount(geometry) };

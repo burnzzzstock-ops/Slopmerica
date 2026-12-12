@@ -15,7 +15,7 @@ export type V3 = readonly [number, number, number];
 /** What a part is made of. The shader lights each zone differently (agents/vehicles.ts). */
 export const ZONE = {
   PAINT: 0, GLASS: 1, CHROME: 2, PLASTIC: 3, DECAL: 4, HEAD: 5, TAIL: 6, TURN: 7, REVERSE: 8, SIREN_RED: 9, SIREN_BLUE: 10,
-  BEACON: 11, PANEL: 12, TYRE: 13, DARK: 14, STEEL: 15, MARKER: 16, WORKLIGHT: 17,
+  BEACON: 11, PANEL: 12, TYRE: 13, DARK: 14, STEEL: 15, MARKER: 16, WORKLIGHT: 17, ROAD_TYRE: 18, CAST_ALLOY: 19,
 } as const;
 
 /** Where the lamps sit, so the effects pass can put halos and road pools on them (body space, like the geometry). */
@@ -224,7 +224,7 @@ export class ModelBuilder {
   readonly parts: Part[] = [];
   readonly lamps: LampSet = newLamps();
   /** 0 close (< ~40 m), 1 near, 2 far. Builders skip small parts and use fewer segments as the level rises. */
-  constructor(readonly lod: 0 | 1 | 2, readonly L: number, readonly W: number, readonly H: number) {}
+  constructor(readonly lod: 0 | 1 | 2, readonly L: number, readonly W: number, readonly H: number, readonly detailed = false) {}
 
   get close(): boolean { return this.lod === 0; }
   /** A segment count for round parts: full at close range, then fewer. */
@@ -335,9 +335,68 @@ export interface WheelSpec {
   dual?: boolean;     // a second tyre inboard on every axle but the steering one (a dually)
 }
 
+/** A road alloy with open spoke pockets. Every rotating surface uses the existing per-instance axle transform. */
+function addRoadAlloy(mb: ModelBuilder, hub: V3, w: WheelSpec, code: number): void {
+  const [cx, cy, cz] = hub, side = Math.sign(cx) || 1;
+  const { r, tw } = w, rim = w.rim * r;
+  const metal = w.rimColor ?? 0xc0c6ca;
+  const mount = (g: THREE.BufferGeometry, color: number, zone: number) => {
+    if (side < 0) g.rotateY(Math.PI);
+    mb.add(g.translate(cx, cy, cz), color, zone, 0, code, hub);
+  };
+  // Profiles run from inboard to outboard. Their winding is outward on the tread.
+  const turn = (profile: number[][], n = 32) =>
+    new THREE.LatheGeometry(profile.map(([radius, offset]) => new THREE.Vector2(radius, offset * tw)), n).rotateZ(-Math.PI / 2);
+  mount(turn([[rim * .94,-.41], [r*.89,-.50], [r*.975,-.445], [r,-.33], [r,.33],
+    [r*.975,.445], [r*.88,.51], [rim*1.075,.475], [rim*.96,.405]]), 0x36383a, ZONE.ROAD_TYRE);
+  // Radially outward on the bead seat, inward along the barrel where it faces the brake.
+  mount(turn([[rim*.96,-.18],[rim*1.015,.38],[rim*.995,.445],[rim*.93,.443]]), metal, ZONE.CAST_ALLOY);
+  mount(turn([[rim*.93,.443],[rim*.875,.29],[rim*.84,-.12]]), 0x50565b, ZONE.CAST_ALLOY);
+  mount(discG(rim*.85, 28, -.11*tw, 0, 0), 0x838486, ZONE.CAST_ALLOY);
+  mount(discG(rim*.48, 18, -.09*tw, 0, 0), 0x30363b, ZONE.DARK);
+
+  const n = w.spokes ?? 5, split = w.style === 'star';
+  const face: number[] = [], edges: number[] = [];
+  const polar = (radius: number, a: number, depth: number): V3 =>
+    [depth * tw, Math.sin(a) * rim * radius, Math.cos(a) * rim * radius];
+  const band = (radius0: number, angle0: number, width0: number, depth0: number,
+                radius1: number, angle1: number, width1: number, depth1: number) => {
+    const a = polar(radius0, angle0-width0, depth0), b = polar(radius0, angle0+width0, depth0);
+    const c = polar(radius1, angle1+width1, depth1), d = polar(radius1, angle1-width1, depth1);
+    face.push(...a,...b,...c,...a,...c,...d);
+    for (const [p,q] of [[d,a],[b,c]]) {
+      const p0: V3 = [p[0] - .11 * tw, p[1], p[2]], q0: V3 = [q[0] - .11 * tw, q[1], q[2]];
+      edges.push(...q,...p,...p0,...q,...p0,...q0);
+    }
+  };
+  for (let i = 0; i < n; i++) {
+    const a = 2 * Math.PI * i / n, fork = a+.09;
+    band(.23,a,.23,.34, .54,fork,.115,.24);
+    if (split) {
+      band(.54,fork-.057,.058,.24, .94,a-.12,.057,.39);
+      band(.54,fork+.057,.058,.24, .94,a+.23,.067,.39);
+    } else band(.54,fork,.115,.24, .94,a+.19,.080,.39);
+  }
+  for (const [vertices,color] of [[face,metal],[edges,0x555e64]] as const) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(vertices,3)); g.computeVertexNormals();
+    mount(g,color,ZONE.CAST_ALLOY);
+  }
+  mount(turn([[rim*.34,.24],[rim*.31,.345],[rim*.16,.39]],20), metal, ZONE.CAST_ALLOY);
+  mount(discG(rim*.163,18,tw*.393,0,0),0x68727a,ZONE.CAST_ALLOY);
+  for (let i=0; i<5; i++) {
+    const a = (i+.5) * 2*Math.PI/5, y=Math.sin(a)*rim*.24, z=Math.cos(a)*rim*.24;
+    mount(discG(rim*.057,8,tw*.363,y,z),0x292d31,ZONE.DARK);
+    mount(discG(rim*.033,6,tw*.375,y,z),metal,ZONE.CAST_ALLOY);
+  }
+}
+
 /** A wheel for one side; axle along x. `steer` marks the front (steering) axle. Detail by level: close 14 x 5 tyre, star, dark well and disc; near a 10 x 3 tyre and a disc; far a hexagonal drum. */
 export function addWheel(mb: ModelBuilder, cx: number, cy: number, cz: number, w: WheelSpec, steer: boolean, inner = false): void {
   const side = Math.sign(cx) || 1, code = steer ? 1 : 2, hub: V3 = [cx, cy, cz];
+  if (mb.detailed && !inner && (w.style === 'star' || w.style === 'spoke')) {
+    addRoadAlloy(mb, hub, w, code); return;
+  }
   const r = w.r, tw = w.tw, rimR = r * w.rim;
   const seg = mb.seg(14, 10, 6);
   const bulge = w.style === 'mud' ? 0.02 : 0.012;

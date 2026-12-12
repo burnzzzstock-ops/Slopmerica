@@ -14,6 +14,7 @@ import { edgeLift, WALK_TOP } from '../roads/roadSection';
 import { applyAtmosphere } from '../world/seasons';
 import { litByLamps, TREE_LAMP } from '../world/nightLights';
 import { fetchPack } from '../core/pack';
+import { civicLeafMaterial, streetTree } from './streetTrees';
 import { clamp, lerp, locate, norm, sub } from '../core/math';
 
 
@@ -179,6 +180,7 @@ export class CivicLayer {
       return t;
     };
     const mats = new Map<string, THREE.Material>();
+    const leafMaterial = this.g.trees.foliageAtlas && civicLeafMaterial(this.g.trees.foliageAtlas);
     for (const m of pack.materials) {
       const orm = tex(m.orm, false);
       const mat = new THREE.MeshStandardMaterial({
@@ -193,14 +195,18 @@ export class CivicLayer {
       mats.set(m.id, mat);
     }
     for (const [id, a] of Object.entries(pack.assets)) {
-      const geos = a.lods.map((lod) => lod.prims.map((p) => {
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(bin, p.pos, p.count * 3), 3));
-        geo.setAttribute('normal', new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(new Int8Array(bin, p.nrm, p.count * 4), 4), 3, 0, true));
-        geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(bin, p.uv, p.count * 2), 2));
-        geo.computeBoundingSphere();
-        return { geo, mat: mats.get(p.mat) ?? new THREE.MeshStandardMaterial({ color: 0x888888 }) };
-      }));
+      const geos = a.lods.map((lod) => {
+        const tree = leafMaterial && streetTree(id, a.dims, lod.level === 1);
+        if (tree) return [{ geo: tree, mat: leafMaterial }];
+        return lod.prims.map((p) => {
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(bin, p.pos, p.count * 3), 3));
+          geo.setAttribute('normal', new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(new Int8Array(bin, p.nrm, p.count * 4), 4), 3, 0, true));
+          geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(bin, p.uv, p.count * 2), 2));
+          geo.computeBoundingSphere();
+          return { geo, mat: mats.get(p.mat) ?? new THREE.MeshStandardMaterial({ color: 0x888888 }) };
+        });
+      });
       this.batches.set(id, new AssetBatch(id, geos, this.group));
     }
   }

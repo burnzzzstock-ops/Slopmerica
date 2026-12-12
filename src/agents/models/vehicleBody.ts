@@ -111,7 +111,7 @@ export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
   // stations along the body: arch samples, the top-line control points, and a few near each end to round the plan view
   const zs = new Set<number>();
   const put = (z: number) => zs.add(Math.round(clamp(z, tz, nz) * 1000) / 1000);
-  const archSteps = mb.lod === 0 ? 6 : mb.lod === 1 ? 4 : 0;
+  const archSteps = mb.detailed ? 14 : mb.lod === 0 ? 6 : mb.lod === 1 ? 4 : 0;
   for (const a of arches) { if (archSteps) for (let k = 0; k <= archSteps; k++) put(a.z + R * Math.cos((k / archSteps) * Math.PI)); else { put(a.z - R); put(a.z + R); } }
   if (mb.lod < 2) for (const [z] of plan.top) put(z);
   else for (const z of [plan.top[0][0], plan.top[plan.top.length - 1][0]]) put(z);
@@ -121,7 +121,7 @@ export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
   for (const z of [cab.ws0, cab.bl]) put(z);
   if (plan.split) put(plan.split.z);
   let list = [...zs].sort((a, b) => a - b);
-  const minGap = mb.lod === 0 ? 0.05 : mb.lod === 1 ? 0.09 : 0.5;
+  const minGap = mb.detailed ? 0.007 : mb.lod === 0 ? 0.05 : mb.lod === 1 ? 0.09 : 0.5;
   const splitZ = plan.split ? Math.round(clamp(plan.split.z, tz, nz) * 1000) / 1000 : NaN;
   list = list.filter((z, i) => i === 0 || i === list.length - 1 || z === splitZ || z - list[i - 1] >= minGap);
 
@@ -134,7 +134,7 @@ export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
     [DARK[0], DARK[1], DARK[2], 0], [cl[0], cl[1], cl[2], 0.15], [cl[0], cl[1], cl[2], 0.15], [1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1], [1, 1, 1, 1],
   ];
   // which of the eight half-ring points each level of detail keeps
-  const keep = mb.lod === 0 ? [0, 2, 3, 4, 6, 7, 8] : mb.lod === 1 ? [0, 2, 3, 6, 8] : [0, 3, 6, 8];
+  const keep = mb.detailed ? [0, 2, 3, 4, 5, 6, 7, 8] : mb.lod === 0 ? [0, 2, 3, 4, 6, 7, 8] : mb.lod === 1 ? [0, 2, 3, 6, 8] : [0, 3, 6, 8];
   const tintHalf = keep.map((k) => halfTint[k]);
   const ringTint = [...tintHalf, ...tintHalf.slice(0, -1).reverse()];
   // a dark bumper valance: the lower edge of the nose and tail is shaded plastic, so the bumper belongs to the body
@@ -143,10 +143,10 @@ export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
   for (const z of list) {
     const hwz = widthAt(z), yTop = topAt(z), yb = under(z);
     const ys = yTop - crown;
-    const dh = Math.max(0.25, ys - yb);
+    const dh = Math.max(mb.detailed ? 0.03 : 0.25, ys - yb);
     const hb = hwz - 0.1;
     const yMid = yb + dh * 0.5;
-    const trimTop = yb + trimH + valance(z);
+    const trimTop = yb + (mb.detailed ? Math.min(trimH + valance(z), dh * .34) : trimH + valance(z));
     const all: V3[] = [
       [hb, yb, z], [hwz - 0.02, yb + 0.02, z], [hwz, trimTop - 0.012, z], [hwz, trimTop, z], [hwz, yMid, z], [hwz * 0.985, Math.max(yMid + 0.05, ys - dh * 0.14), z],
       [hwz * 0.94, ys, z], [hwz * 0.6, yTop - crown * 0.25, z], [0, yTop, z],
@@ -166,6 +166,20 @@ export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
 
   // wheel-arch flares: a dark plastic ribbon round the arch edge (close range, or any range for a flared truck)
   const archTrim = (side: number, zc: number) => {
+    if (mb.detailed) {
+      // Continuous stamped lip and an inner wheelhouse, including the shallow face over the tyre.
+      const rings: V3[][] = [];
+      for (let i=0; i<=archSteps; i++) {
+        const a=i*Math.PI/archSteps, dy=Math.sin(a), dz=Math.cos(a), y=r+dy*R, z=zc+dz*R;
+        const hw=widthAt(z), lip=plan.flare ? .049 : .024;
+        rings.push([[hw-.33,y,z],[hw+.006,y,z],[hw+.012,y+.011*dy,z+.011*dz],
+          [hw+.003,y+lip*dy,z+lip*dz]]);
+      }
+      // The first edge faces down into the wheel well and the last rolls back into the fender.
+      const liner = loftG(rings.reverse(), {closed:false, crease:.62});
+      mb.add(side < 0 ? mirrorX(liner) : liner, 0x373b3d, ZONE.PLASTIC);
+      return;
+    }
     const n = mb.lod === 0 ? 10 : 6, pos: number[] = [];
     const wd = plan.flare ? 0.075 : 0.03, x = side * (widthAt(zc) + 0.008);
     const pts: number[][] = [];
@@ -234,6 +248,13 @@ export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
     const bl: V3 = [sideX(side, beltTop, f.zb), beltTop, f.zb], tl: V3 = [sideX(side, roofAt(f.zt), f.zt), roofAt(f.zt) - 0.02, f.zt];
     const tr: V3 = [sideX(side, roofAt(b.zt), b.zt), roofAt(b.zt) - 0.02, b.zt], br: V3 = [sideX(side, beltTop, b.zb), beltTop, b.zb];
     const q = inset(side > 0 ? [bl, br, tr, tl] : [br, bl, tl, tr], mb.lod === 2 ? 0.03 : pw * 0.55);
+    if (mb.detailed) {
+      const flange = (p: V3, dy: number): V3 => [p[0] - side * .012, p[1] + dy, p[2]];
+      const frame = side > 0
+        ? quadG(flange(bl,-.073),flange(br,-.073),flange(tr,.019),flange(tl,.019))
+        : quadG(flange(br,-.073),flange(bl,-.073),flange(tl,.019),flange(tr,.019));
+      mb.add(frame, 0x373b3e, ZONE.PLASTIC);
+    }
     const off = side * 0.006;
     const off3 = (p: V3): V3 => [p[0] + off, p[1], p[2]];
     // a header band: the glass stops `header` below the roof edge and a paint panel closes the rest
@@ -251,6 +272,12 @@ export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
   }
   // windshield and backlight
   const wsB = topAt(cab.ws0);
+  if (mb.detailed) {
+    mb.add(quadG([-bHW,wsB-.065,cab.ws0-.035],[bHW,wsB-.065,cab.ws0-.035],
+      [rHW,cab.y1-.002,cab.ws1-.055],[-rHW,cab.y1-.002,cab.ws1-.055]),0x34393c,ZONE.PLASTIC);
+    if (!cab.noRear) mb.add(quadG([bHW,deckAt-.065,cab.bl+.055],[-bHW,deckAt-.065,cab.bl+.055],
+      [-rHW,cab.y2-.002,cab.rf1+.055],[rHW,cab.y2-.002,cab.rf1+.055]),0x34393c,ZONE.PLASTIC);
+  }
   const ws: [V3, V3, V3, V3] = inset([[-bHW * 0.95, wsB - 0.01, cab.ws0 - 0.02], [bHW * 0.95, wsB - 0.01, cab.ws0 - 0.02], [rHW * 0.96, cab.y1 - 0.045, cab.ws1 + 0.01], [-rHW * 0.96, cab.y1 - 0.045, cab.ws1 + 0.01]], mb.lod === 2 ? 0.03 : 0.05);
   // Glass has no paint mix. Its spare alpha marks the near windscreen for the cabin shading.
   mb.add(quadG(...ws), glassColor, ZONE.GLASS, mb.lod === 0 ? 1 : 0);
@@ -301,9 +328,11 @@ export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
   }
   // grille
   const gh = plan.grille ?? 'slim';
+  let grilleEdge = 0;
   if (gh !== 'none') {
     const gy0 = yLow + (bumpF === 'body' ? 0.14 : 0.27), gy1 = Math.max(gy0 + 0.12, noseTop - (gh === 'tall' ? 0.05 : 0.12));
     const gw = widthAt(nz) * (gh === 'wide' ? 0.86 : gh === 'tall' ? 0.62 : gh === 'vw' ? 0.34 : 0.56);
+    grilleEdge = gw;
     const zz = nz + 0.004;
     mb.add(quadG([-gw, gy0, zz], [gw, gy0, zz], [gw, gy1, zz], [-gw, gy1, zz], tileUv('grille')), 0x111213, ZONE.DECAL, 0);
     if (close) {
@@ -319,6 +348,41 @@ export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
       mb.add(cylG(rr * 1.2, rr * 1.2, 0.05, mb.seg(12, 8), 'z', s * lf.x, lf.y, nz - 0.02), 0xb9bec2, ZONE.CHROME, 0);
       mb.add(cylG(rr, rr, 0.05, mb.seg(12, 8), 'z', s * lf.x, lf.y, nz - 0.005), 0xf4f0e2, ZONE.HEAD, 0);
       mb.add(planeG(lf.w * 0.4, lf.h * 0.45, s * (lf.x + lf.w * 0.7), lf.y - lf.h * 0.9, nz + 0.004), 0xffa317, ZONE.TURN, 0);
+    } else if (mb.detailed) {
+      // The face continues around the fender. Behind the light guide sit two reflector bowls
+      // and separate projector lenses, so turning the lamps on leaves the black bezel readable.
+      const inner=Math.max(lf.x-lf.w*.5, Math.min(grilleEdge+.012, widthAt(nz)-lf.w*.63));
+      const outer=widthAt(nz)*.995, h=Math.min(lf.h+.018,.19), y=Math.min(lf.y, noseTop-.07);
+      const lampPoint = (u:number, v:number, offset:number): V3 => {
+        const wrap=Math.max(0,(u-.79)/.21), inset=.15*wrap;
+        const x=u<.79 ? lerp(inner,outer,u/.79) : lerp(outer,widthAt(nz-inset)+.006,Math.sqrt(wrap));
+        return [x+wrap*offset, y+(v-.5)*h*(1-.43*wrap)+.026*wrap, nz+.014-inset+offset*(1-wrap)];
+      };
+      const frontPanel = (u0:number,u1:number,v0:number,v1:number,offset:number,color:number,zone:number) => {
+        const g=quadG(lampPoint(u0,v0,offset),lampPoint(u1,v0,offset),lampPoint(u1,v1,offset),lampPoint(u0,v1,offset));
+        mb.add(s>0?g:mirrorX(g),color,zone);
+      };
+      for (const [u0,u1] of [[0,.79],[.79,.88],[.88,1]]) {
+        frontPanel(u0,u1,0,1,0,0x30363c,ZONE.PANEL);
+        frontPanel(u0,u1,.79,.92,.003,0xdfe9e8,ZONE.HEAD);
+      }
+      frontPanel(.79,.88,.30,.56,.005,0x985622,ZONE.TURN);
+      frontPanel(.88,.96,.30,.56,.005,0xac6830,ZONE.TURN);
+      for (const u of [.21,.54]) {
+        const [x,py,z]=lampPoint(u,.43,.006), rr=Math.min(h*.32,(outer-inner)*.132);
+        mb.add(cylG(rr,rr*.85,.009,12,'z',s*x,py,z),0x9ea5a8,ZONE.CAST_ALLOY);
+        mb.add(sphereG(rr*.72,s*x,py,z+.006,1,.90,.32,12,6),0x97aab6,ZONE.HEAD);
+      }
+      // The rear lamp uses a dark red lens surrounding two lit blades. Signals keep
+      // their own surface and the existing turn, reverse and brake controls.
+      const rw=lr.w, rh=lr.h*.86, rx=s*Math.min(lr.x, widthAt(tz)*.96-rw*.5), rz=tz-.012;
+      const ry=Math.min(lr.y,tailTop-.016-rh*.5);
+      mb.add(planeG(rw+.018,rh+.018,rx,ry,rz,0,true),0x622330,ZONE.PANEL);
+      for (const lift of [-.19,.26]) mb.add(planeG(rw*.89,rh*.20,rx,ry+rh*lift,rz-.004,0,true),0xbd2128,ZONE.TAIL);
+      if (!lr.bar) {
+        mb.add(planeG(rw*.41,rh*.13,rx+s*rw*.24,ry-rh*.02,rz-.005,0,true),0xca7e39,ZONE.TURN);
+        mb.add(planeG(rw*.38,rh*.13,rx-s*rw*.25,ry-rh*.02,rz-.005,0,true),0xb6c1c3,ZONE.REVERSE);
+      }
     } else if (close) {
       mb.add(boxG(lf.w + 0.03, lf.h + 0.03, 0.05, s * lf.x, lf.y, nz - 0.03, 0, tilt, 0), 0x0d0e0f, ZONE.PLASTIC, 0);
       mb.add(boxG(lf.w, lf.h, 0.03, s * lf.x, lf.y, nz - 0.005, 0, tilt, 0), 0xf4f0e2, ZONE.HEAD, 0);
@@ -365,7 +429,58 @@ export function buildCar(mb: ModelBuilder, plan: CarPlan): CarBuild {
     }
   }
   // doors: cut lines and handles
-  if (close) {
+  if (mb.detailed) {
+    const doors=plan.doors??[], yHi=beltTop-.029, yLo=under(0)+trimH+.038;
+    // Intersect the two real loft triangles at a panel seam. The upper shoulder is
+    // inset and the lower corner lifts above the rear wheel on many short bodies.
+    const skin=(z:number,y:number) => {
+      let j=0;
+      while (j<list.length-2 && z>list[j+1]) j++;
+      const t=clamp((z-list[j])/(list[j+1]-list[j]),0,1);
+      const cross=(a:V3,b:V3) => [lerp(a[0],b[0],t),lerp(a[1],b[1],t)];
+      let lo=cross(rings[j][0],rings[j+1][0]);
+      for (let k=0;k<keep.length-1;k++) {
+        const diag=cross(rings[j][k],rings[j+1][k+1]), hi=cross(rings[j][k+1],rings[j+1][k+1]);
+        for (const end of [diag,hi]) {
+          if (y<=end[1] && end[1]>lo[1]) return lerp(lo[0],end[0],clamp((y-lo[1])/(end[1]-lo[1]),0,1));
+          lo=end;
+        }
+      }
+      return widthAt(z)*.94;
+    };
+    for (const s of [1,-1]) {
+      const reveals:number[]=[];
+      const seam=(za:number,ya:number,zb:number,yb:number) => {
+        const length=Math.hypot(zb-za,yb-ya);
+        if(length<.001) return;
+        const dz=(ya-yb)*.004/length, dy=(zb-za)*.004/length, n=Math.ceil(length/.10);
+        const p=(t:number,sign:number):V3 => {
+          const z=lerp(za,zb,t)+sign*dz, y=lerp(ya,yb,t)+sign*dy;
+          return [skin(z,y)+.0035,y,z];
+        };
+        for(let k=0;k<n;k++){
+          const a=p(k/n,1), b=p((k+1)/n,1), c=p((k+1)/n,-1), d=p(k/n,-1);
+          reveals.push(...a,...b,...c,...a,...c,...d);
+        }
+      };
+      for (let i=0;i<doors.length;i++) {
+        const z=doors[i], bottom=Math.max(yLo,under(z)+.05);
+        seam(z,yHi,z,(yHi+bottom)*.5); seam(z,(yHi+bottom)*.5,z+.014,bottom);
+        if (i===doors.length-1) break;
+        const next=doors[i+1], yEnd=Math.max(yLo,under(next)+.05);
+        if (bottom<yLo+.01 && yEnd<yLo+.01) seam(z+.014,bottom,next+.014,yEnd);
+        if (plan.handles===false) continue;
+        const hz=lerp(z,next,.80), hy=Math.min(yHi-.068,topAt(hz)-.09), hx=skin(hz,hy);
+        mb.add(sphereG(1,s*(hx+.002),hy,hz,.013,.020,.093,8,3),0x45494b,ZONE.PLASTIC);
+        mb.body(sphereG(1,s*(hx+.012),hy+.006,hz-.002,.018,.013,.077,8,3));
+      }
+      if (reveals.length) {
+        const g=new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(reveals,3)); g.computeVertexNormals();
+        mb.add(s>0?g:mirrorX(g),0x43474b,ZONE.DARK);
+      }
+    }
+  } else if (close) {
     const doors = plan.doors ?? [];
     const yLo = under(0) + trimH + 0.05, yHi = beltTop - 0.03;
     for (const s of [1, -1]) {

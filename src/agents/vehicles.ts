@@ -144,6 +144,9 @@ float pixM = length(fwidth(vLocal));
   tint = pow(vTint.rgb, vec3(2.2));
   vec3 base = tint * mix(vec3(1.0), vPaint, vTint.a);
   float finish = vLook.x, age = vLook.y, dirt = vLook.z, special = vLook.w;
+  // Perspective interpolation can put a constant even flag a fraction below the integer.
+  // Decode once so adjacent pixels on the same brake light always agree.
+  float lampFlags = floor(vMisc.z + 0.5);
   vec3 wn = normalize(vVehWorldNormal);
   float up = smoothstep(0.55, 0.92, wn.y);
   float lenScale = max(1.0, vMisc.w);
@@ -198,30 +201,30 @@ float pixM = length(fwidth(vLocal));
     base = decal.rgb; vRough = 0.5; vMetal = 0.0; vGloss = 0.5;
   } else if (zn < 6.0) {                               // 5 headlamp
     float autoHead = smoothstep(0.25, 0.6, uVehicleNight);
-    float headMode = floor(mod(vMisc.z, 18.0) / 6.0 + 0.01);
+    float headMode = floor(mod(lampFlags, 18.0) / 6.0 + 0.01);
     float headOn = headMode > 1.5 ? 1.0 : headMode > 0.5 ? 0.0 : autoHead;
     vRough = 0.08; vMetal = 0.3; vGloss = 1.0;
     lampEmit = vec3(1.0, 0.93, 0.78) * (0.02 + headOn * 4.2);
   } else if (zn < 7.0) {                               // 6 tail lamp
     float autoHead = smoothstep(0.25, 0.6, uVehicleNight);
-    float headMode = floor(mod(vMisc.z, 18.0) / 6.0 + 0.01);
+    float headMode = floor(mod(lampFlags, 18.0) / 6.0 + 0.01);
     float lightsOn = headMode > 1.5 ? 1.0 : headMode > 0.5 ? 0.0 : autoHead;
-    float brakeOn = mod(vMisc.z, 2.0);
+    float brakeOn = mod(lampFlags, 2.0);
     vRough = 0.12; vMetal = 0.2; vGloss = 1.0;
     lampEmit = vec3(1.0, 0.06, 0.03) * (0.05 + lightsOn * 0.75 + brakeOn * 3.8);
   } else if (zn < 8.0) {                               // 7 turn signal
-    float turnDir = floor(mod(vMisc.z, 6.0) * 0.5 + 0.01) - 1.0;
+    float turnDir = floor(mod(lampFlags, 6.0) * 0.5 + 0.01) - 1.0;
     float side = vLocal.x > 0.0 ? 1.0 : -1.0;
     float blink = step(0.0, sin(uVehicleTime * 9.4 + vMisc.x * 6.0));
     float on = (turnDir != 0.0 && side * turnDir > 0.0) ? blink : 0.0;
     vRough = 0.12; vMetal = 0.2;
     lampEmit = vec3(1.0, 0.5, 0.05) * (0.04 + on * 4.6);
   } else if (zn < 9.0) {                               // 8 reverse
-    float revOn = floor(mod(vMisc.z, 36.0) / 18.0 + 0.01);
+    float revOn = floor(mod(lampFlags, 36.0) / 18.0 + 0.01);
     vRough = 0.1; vMetal = 0.2;
     lampEmit = vec3(1.0, 0.98, 0.9) * (0.03 + revOn * 3.6);
   } else if (zn < 12.0) {                              // 9 siren red, 10 siren blue, 11 amber beacon
-    float sirenOn = floor(vMisc.z / 36.0 + 0.01);
+    float sirenOn = floor(lampFlags / 36.0 + 0.01);
     float sideK = zn < 10.0 ? 0.0 : zn < 11.0 ? 3.14159 : 1.6;
     float flash = step(0.15, sin(uVehicleTime * (zn < 11.0 ? 19.0 : 8.0) + vMisc.x * 13.0 + sideK));
     vec3 col = zn < 10.0 ? vec3(1.0, 0.05, 0.08) : zn < 11.0 ? vec3(0.08, 0.35, 1.0) : vec3(1.0, 0.55, 0.05);
@@ -239,8 +242,20 @@ float pixM = length(fwidth(vLocal));
     base *= 1.0 + (brush - 0.5) * 0.1 * GRAIN(900.0);
   } else if (zn < 17.0) {                              // 16 marker lamp (steady amber, at night)
     lampEmit = vec3(1.0, 0.5, 0.05) * (0.05 + smoothstep(0.25, 0.6, uVehicleNight) * 0.9);
-  } else {                                             // 17 work light
+  } else if (zn < 18.0) {                              // 17 work light
     lampEmit = vec3(1.0, 0.96, 0.85) * 0.03;
+  } else if (zn < 19.0) {                              // road tyre, continuous UV around the rolling wheel
+    float across = clamp((vVehUv.y - 0.375) * 8.0, 0.0, 1.0);
+    float channel = 1.0 - smoothstep(0.06, 0.19, abs(fract(across * 4.0 + 0.5) - 0.5));
+    float blocks = vVehUv.x * 53.0 + abs(across - 0.5) * 2.8;
+    float cuts = (1.0 - smoothstep(0.035, 0.16, abs(fract(blocks) - 0.5))) * GRAIN(32.0);
+    float tread = smoothstep(0.29, 0.375, vVehUv.y) * (1.0 - smoothstep(0.5, 0.58, vVehUv.y));
+    float bead = 1.0 - smoothstep(0.003, 0.014, abs(vVehUv.y - 0.80));
+    base *= 1.0 + bead * 0.26 - tread * (0.38 * channel + 0.28 * cuts);
+    base = mix(base, vec3(0.060, 0.054, 0.047), dirt * 0.18);
+    vRough = mix(0.74, 0.94, tread); vMetal = 0.0; vGloss = 0.0;
+  } else {                                             // satin machined alloy and cast metal
+    vRough = 0.32; vMetal = 0.52; vGloss = 0.16;
   }
   // ---- dirt and mud (paint, glass and trim alike, lower body first)
   float lowerGrime = 1.0 - smoothstep(0.2, 1.3, vLocal.y);
@@ -326,7 +341,7 @@ if (zn >= 1.0 && zn < 2.0) {
 #include <opaque_fragment>`)
       .replace('#include <lights_fragment_end>', cloudShadowChunk('vVehWorld'));
   };
-  material.customProgramCacheKey = () => 'aa-vehicle-unified-v6';
+  material.customProgramCacheKey = () => 'aa-vehicle-unified-v7';
   return material;
 }
 
@@ -346,7 +361,8 @@ interface LodBatch {
   sourceByRender: Int32Array; revisionByRender: Uint32Array;
   staticStart: number; staticEnd: number;
 }
-interface VariantBatch { id: string; kind: VehicleKind; lamps: LampSet; wheelRadius: number; nearTriangles: number; closeTriangles: number; close?: LodBatch; near: LodBatch }
+interface VariantBatch { id: string; kind: VehicleKind; lamps: LampSet; wheelRadius: number; nearTriangles: number; closeTriangles: number; close?: LodBatch; detailed?: LodBatch; near: LodBatch }
+const STREET_CARS = new Set<VehicleKind>(['sedan', 'hatchback', 'suv', 'minivan', 'pickup', 'police']);
 interface KindBatch {
   kind: VehicleKind; used: number; free: number[];
   models: readonly ModelDef[];
@@ -462,10 +478,12 @@ export class VehicleRenderer {
   private cameraValid = false; private cameraX = 0; private cameraY = 0; private cameraZ = 0;
   private lodClose = 46; private lodNear = 180; private lodCull = 1500;
   private lodOverride = -1;
+  private detailedClose = false;
   private lastFlush = 0; private dt = 1 / 60;
   private rngState = 0x9e3779b1; private addCount = 0;
   private pending: string[] = [];
   private readonly closeQueue: VariantBatch[] = [];
+  private readonly detailQueue: VariantBatch[] = [];
   private readonly fx: VehicleFx;
   private presentation?: VehiclePresentation;
   private readonly presentationBatches = new Map<VehicleKind, KindBatch>();
@@ -545,12 +563,13 @@ export class VehicleRenderer {
   }
 
   /** Build a model's close-range level of detail (its own mesh): one per frame at most, so a first close-up doesn't stall a frame. */
-  private buildClose(vb: VariantBatch): void {
-    const m = buildModelLod(vb.kind, VEHICLE_SPECS[vb.kind], vb.id, 0);
-    const close = makeLod(`vehicle-${vb.id}-close`, m.geometry, Math.min(this.perKind, 48), true);
+  private buildClose(vb: VariantBatch, detailed = false): void {
+    const m = buildModelLod(vb.kind, VEHICLE_SPECS[vb.kind], vb.id, 0, detailed);
+    const close = makeLod(`vehicle-${vb.id}-${detailed ? 'detail' : 'close'}`, m.geometry, Math.min(this.perKind, detailed ? 12 : 48), true);
     close.mesh.onBeforeRender = this.captureCamera;
     this.object.add(close.mesh);
-    vb.close = close; vb.closeTriangles = m.triangles; vb.lamps = m.lamps;
+    if (detailed) vb.detailed = close;
+    else { vb.close = close; vb.closeTriangles = m.triangles; vb.lamps = m.lamps; }
   }
 
   /** Build one queued model (called from flush, so the load is spread over the first frames). */
@@ -714,6 +733,16 @@ export class VehicleRenderer {
 
   /** Game supplies observations before Traffic.draw; flush consumes its already interpolated shown poses. */
   observeTraffic(cars: readonly Car[], camera: THREE.Camera, alpha: number, quality: Quality['name']): void {
+    const detailed = quality === 'high' || quality === 'ultra';
+    if (!detailed && this.detailedClose) {
+      this.detailQueue.length = 0;
+      for (const batch of this.batches.values()) for (const v of batch.variants.values()) if (v.detailed) {
+        const mesh = v.detailed.mesh;
+        this.object.remove(mesh); mesh.geometry.dispose(); mesh.dispose();
+        v.detailed = undefined;
+      }
+    }
+    this.detailedClose = detailed;
     if (!this.presentation) {
       this.presentation = new VehiclePresentation(this.maxTotal, this.perKind);
       for (const [kind, batch] of this.batches) {
@@ -973,7 +1002,8 @@ export class VehicleRenderer {
     this.dt = dt ?? clamp(now - this.lastFlush, 0.001, 0.1); this.lastFlush = now;
     timeUniform.value = now;
     this.cameraCaptured = false;
-    if (this.closeQueue.length) this.buildClose(this.closeQueue.shift()!);
+    if (this.detailQueue.length) this.buildClose(this.detailQueue.shift()!, true);
+    else if (this.closeQueue.length) this.buildClose(this.closeQueue.shift()!);
     else if (this.pending.length) this.warm();
     // Keep reverse decay independent of whether a logical allocation is selected this frame.
     for (const batch of this.batches.values()) for (let i = 0; i < batch.used; i++) {
@@ -986,12 +1016,14 @@ export class VehicleRenderer {
     // is beyond the cull radius. At >1.5 km it is sub-pixel, but onBeforeRender
     // still sees the new camera so the fleet can re-enter on the following frame.
     let sentinelClaimed = false;
+    let detailSlots = 12;
     for (const logical of this.batches.values()) {
       const kindVariants = logical.models;
       const length = VEHICLE_SPECS[logical.kind].length;
       const selected = this.presentation ? this.presentationLists.get(logical.kind)! : undefined;
+      const detailKind = this.detailedClose && STREET_CARS.has(logical.kind);
       let farCount = 0, pickCount = 0;
-      for (const vb of logical.variants.values()) { if (vb.close) vb.close.count = 0; vb.near.count = 0; }
+      for (const vb of logical.variants.values()) { if (vb.close) vb.close.count = 0; if (vb.detailed) vb.detailed.count = 0; vb.near.count = 0; }
       for (let j = 0; j < (selected ? selected.length : logical.used); j++) {
         const candidate = selected?.[j], car = candidate?.car;
         if (car && (this.observedCars.get(car) !== this.presentationFrame || car.crashed < 0 || car.parked)) continue;
@@ -1011,7 +1043,8 @@ export class VehicleRenderer {
           const d2 = dx * dx + dy * dy + dz * dz, prev = batch.lod[i];
           if (d2 > far2) nextLod = 3;
           else if (d2 > near2 * (prev >= 2 ? 0.84 : 1)) nextLod = 2;
-          else nextLod = d2 > close2 * (prev === 0 ? 1 : 0.8) ? 1 : 0;
+          else if (d2 > close2 * (prev <= 0 ? 1 : 0.8)) nextLod = 1;
+          else nextLod = detailKind && detailSlots > 0 && d2 < (prev < 0 ? 22 * 22 : 20 * 20) ? -1 : 0;
         }
         batch.lod[i] = nextLod;
         // lod 3 (beyond the cull radius) is a far instance only for the sentinel; the rest are not drawn
@@ -1021,8 +1054,11 @@ export class VehicleRenderer {
           if (this.cameraValid) { const o = i * 16; this.emit(batch, i, variant, Math.hypot(batch.matrices[o + 12] - this.cameraX, batch.matrices[o + 13] - this.cameraY, batch.matrices[o + 14] - this.cameraZ)); }
           else this.emit(batch, i, variant, 30);
         }
-        if (nextLod === 0 && !variant.close && !this.closeQueue.includes(variant)) this.closeQueue.push(variant);
-        if (nextLod === 0 && variant.close && variant.close.count < variant.close.sourceByRender.length) this.pack(batch, i, variant.close, variant.close.count++, length);
+        if (nextLod < 0 && !variant.detailed && !this.detailQueue.includes(variant)) this.detailQueue.push(variant);
+        if (nextLod <= 0 && !variant.close && !this.closeQueue.includes(variant)) this.closeQueue.push(variant);
+        if (nextLod < 0 && variant.detailed) {
+          this.pack(batch, i, variant.detailed, variant.detailed.count++, length); detailSlots--;
+        } else if (nextLod <= 0 && variant.close && variant.close.count < variant.close.sourceByRender.length) this.pack(batch, i, variant.close, variant.close.count++, length);
         else if (nextLod <= 1) this.pack(batch, i, variant.near, variant.near.count++, length);
         else if (nextLod === 2 || !sentinelClaimed) {
           this.pack(batch, i, batch.far, farCount++, length);
@@ -1035,7 +1071,7 @@ export class VehicleRenderer {
           if (car) { candidate.drawnFrame = this.presentationFrame; this.drawnSlots.set(car.id, candidate); }
         }
       }
-      for (const vb of logical.variants.values()) { if (vb.close) markLod(vb.close, vb.close.count); markLod(vb.near, vb.near.count); }
+      for (const vb of logical.variants.values()) { if (vb.close) markLod(vb.close, vb.close.count); if (vb.detailed) markLod(vb.detailed, vb.detailed.count); markLod(vb.near, vb.near.count); }
       markLod(logical.far, farCount);
       if (selected) logical.pickMesh.count = pickCount;
       markAttributeRange(logical.pickMesh.instanceMatrix, 0, selected ? pickCount : logical.used, 16);
@@ -1096,7 +1132,7 @@ export class VehicleRenderer {
 
   dispose(): void {
     this.object.removeFromParent();
-    this.closeQueue.length = 0; this.pending.length = 0;
+    this.closeQueue.length = 0; this.detailQueue.length = 0; this.pending.length = 0;
     this.presentationCars = []; this.presentation = undefined;
     this.presentationBatches.clear(); this.presentationSlots.clear(); this.presentationLists.clear();
     this.presentationPickIds.clear(); this.presentationPickHandles.clear(); this.drawnSlots.clear();
@@ -1104,7 +1140,7 @@ export class VehicleRenderer {
     for (const batch of this.batches.values()) {
       // (an InstancedMesh owns its matrix buffer, which is not one of its geometry's attributes)
       batch.far.mesh.geometry.dispose(); batch.far.mesh.dispose(); batch.pickMesh.geometry.dispose(); batch.pickMesh.dispose();
-      for (const vb of batch.variants.values()) { vb.close?.mesh.geometry.dispose(); vb.close?.mesh.dispose(); vb.near.mesh.geometry.dispose(); vb.near.mesh.dispose(); }
+      for (const vb of batch.variants.values()) { vb.detailed?.mesh.geometry.dispose(); vb.detailed?.mesh.dispose(); vb.close?.mesh.geometry.dispose(); vb.close?.mesh.dispose(); vb.near.mesh.geometry.dispose(); vb.near.mesh.dispose(); }
     }
   }
 }

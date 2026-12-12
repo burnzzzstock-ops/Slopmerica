@@ -95,6 +95,7 @@ const EXTRA_SHARE = 0.12;
 
 export class Trees {
   readonly group = new THREE.Group();
+  readonly foliageAtlas: THREE.DataTexture;
   readonly wind = { value: 0 };
   total = 0;
   alive = 0;
@@ -154,7 +155,7 @@ export class Trees {
     this.group.add(this.shore.group);
     this.renderDensity = q.treeDensity;
     this.place(map);
-    const atlas = createFoliageAtlas(renderer);
+    const atlas = this.foliageAtlas = createFoliageAtlas(renderer);
     const counts = new Array(KINDS.length).fill(0);
     for (let i = 0; i < this.n; i++) counts[this.K[i]]++;
     // Oaks on the west coast, deciduous broadleaves elsewhere. Borrow a native

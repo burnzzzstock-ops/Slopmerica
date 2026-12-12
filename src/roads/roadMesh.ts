@@ -9,8 +9,9 @@ import { mulberry32 } from '../core/rng';
 import { carriageHalf, laneOffset, ROAD_TYPES, RoadType, RoadTypeId, ROAD_ORDER } from './roadTypes';
 import type { RNode, RoadNetwork, RSeg } from './network';
 import { StreetDetails } from './streetDetails';
-import { isSimple, junctionShape, legPaint, triangulate, visualTrim } from './roadJunction';
-import type { Junction } from './roadJunction';
+import { bendShape, isSimple, junctionShape, legPaint, triangulate, visualTrim } from './roadJunction';
+import type { Junction, RoadBend } from './roadJunction';
+import { bendStripes } from './roadMarkings';
 import {
   CURB_REVEAL, DRIVE_FLARE, DRIVE_FLAT, GROUND_BELOW, GUTTER, SURF_LIFT, VERGE_RUN, ZEBRA_EDGE, curbLipAt, curbOffset, driveRamp, edgeLift, endCapRadius,
 } from './roadSection';
@@ -751,6 +752,8 @@ const CONCRETE: [number, number, number] = [0.62, 0.61, 0.58];
 const CURB_FACE: [number, number, number] = [0.5, 0.49, 0.46];
 /** a corner slab's top: the sidewalk texture's average (linear), so it matches the walks it joins */
 const WHITE_TINT: [number, number, number] = [1, 1, 1];
+// The crosswalk atlas supplies worn white paint. This linear tint matches the road texture's yellow against its white.
+const YELLOW_PAINT: [number, number, number] = [1, 0.675, 0.057];
 const BANK_TOP: [number, number, number] = [0.21, 0.15, 0.09], BANK_FOOT: [number, number, number] = [0.24, 0.19, 0.11];
 
 export class RoadRenderer {
@@ -795,7 +798,7 @@ export class RoadRenderer {
       if (id !== 'gravel') sharedAsphalt(material, jt, wear, this.surfaceState, ROAD_TYPES[id]);
     }
     this.group.add(this.junctionMesh);
-    this.crosswalkMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ map: crosswalkTexture(aniso), alphaTest: 0.5, roughness: 0.8, metalness: 0, envMapIntensity: 0.5, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }));
+    this.crosswalkMesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ map: crosswalkTexture(aniso), vertexColors: true, alphaTest: 0.5, roughness: 0.8, metalness: 0, envMapIntensity: 0.5, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 }));
     this.crosswalkMesh.receiveShadow = true;
     litByLamps(this.crosswalkMesh.material as THREE.MeshStandardMaterial);
     sharedAsphalt(this.crosswalkMesh.material as THREE.MeshStandardMaterial, jt, wear, this.surfaceState);
@@ -995,7 +998,7 @@ export class RoadRenderer {
     this.junctionMesh.geometry = junc.length ? concat(junc, false, true) : new THREE.BufferGeometry();
     this.surfaceState.attach(this.junctionMesh.geometry);
     this.crosswalkMesh.geometry.dispose();
-    this.crosswalkMesh.geometry = walks.length ? concat(walks, false, true) : new THREE.BufferGeometry();
+    this.crosswalkMesh.geometry = walks.length ? concat(walks, true, true) : new THREE.BufferGeometry();
     this.surfaceState.attach(this.crosswalkMesh.geometry);
     this.concMesh.geometry.dispose();
     this.concMesh.geometry = conc.length ? concat(conc, true, true) : new THREE.BufferGeometry();
@@ -1233,6 +1236,12 @@ export class RoadRenderer {
       for (let k = 0; k < N; k++) b.tri(c, ids[(k + 1) % N], ids[k]);
       return out;
     }
+    const bend = bendShape(this.net, n.id);
+    if (bend) {
+      this.buildBend(bend, b, conc, walk);
+      this.paintBend(bend, cw, n.id);
+      return out;
+    }
     const trims = segs.map((s) => (s.a === n.id ? s.trimA : s.trimB));
     if (trims.every((t) => t < 0.01)) return out;
     const J = segs.length >= 3 ? junctionShape(this.net, n.id) : null;
@@ -1260,7 +1269,7 @@ export class RoadRenderer {
             const Ft = RoadRenderer.frame(s, clamp(atA ? trim : s.length - trim, 0, s.length));
             y = Math.max(y, lerp(cy, Ft.y + SURF_LIFT + 0.004, d / Math.max(trim, 0.1)) + 0.02);
           }
-          return [cw.v(F.p.x - r.x * hw, y, F.p.z - r.z * hw, 0, 1, 0, 0, v), cw.v(F.p.x + r.x * hw, y, F.p.z + r.z * hw, 0, 1, 0, hw * 2, v)];
+          return [cw.v(F.p.x - r.x * hw, y, F.p.z - r.z * hw, 0, 1, 0, 0, v, WHITE_TINT), cw.v(F.p.x + r.x * hw, y, F.p.z + r.z * hw, 0, 1, 0, hw * 2, v, WHITE_TINT)];
         };
         const [a0, b0] = row(d0, 0), [a1, b1] = row(d1, 1);
         upTri(cw, a0, b0, a1);
@@ -1270,7 +1279,134 @@ export class RoadRenderer {
     return out;
   }
 
-  /** The plain junction disc: the convex hull of the roads' edges at their trims (bends, highways, ramps, gravel). */
+  /** Carry the approach paint across the same graded sections as the asphalt underneath. */
+  private paintBend(bend: RoadBend, paint: Buf, nodeId: number) {
+    const [a, b] = bend.legs, [ta, tb] = [ROAD_TYPES[a.type], ROAD_TYPES[b.type]];
+    const aForward = a.b === nodeId, bForward = b.a === nodeId, rows = bend.rows;
+    const marks = bendStripes(ta, tb, aForward, bForward);
+    const length = rows[rows.length - 1].distance;
+    if (length < 0.01 || !marks.length) return;
+    // The approach texture has 3.5 m of dash in a 12 m repeat. Fit the nearest whole number of repeats
+    // between the painted mouths, preserving the phase there even when one segment was drawn backwards.
+    const phase = (d: number, forward: boolean) => ((forward ? d + 3.5 : -d) % REPEAT + REPEAT) % REPEAT;
+    const phaseA = phase(aForward ? a.length - bend.trim : bend.trim, aForward);
+    const phaseB = phase(bForward ? bend.trim : b.length - bend.trim, bForward);
+    const phaseDelta = (phaseB - phaseA + REPEAT) % REPEAT;
+    const cycles = Math.max(0, Math.round((length - phaseDelta) / REPEAT));
+    const phaseAdvance = phaseDelta + cycles * REPEAT;
+    const ca = curbOffset(ta), cb = curbOffset(tb);
+
+    for (const mark of marks) {
+      const tint = mark.yellow ? YELLOW_PAINT : WHITE_TINT;
+      const sections = rows.map(row => {
+        const blend = Math.abs(cb - ca) > 0.001 ? clamp((row.curb - ca) / (cb - ca), 0, 1) : row.t;
+        const offset = lerp(mark.from, mark.to, blend);
+        // Match the three texels of line width on each approach's 256-pixel material.
+        const halfWidth = lerp(ta.width, tb.width, blend) * 1.5 / 256;
+        const point = (d: number) => ({ x: row.p.x + d * row.normal.x, z: row.p.z + d * row.normal.z });
+        const n = Math.hypot(1, row.grade);
+        return { left: point(offset - halfWidth), right: point(offset + halfWidth), y: row.y,
+          nx: -row.normal.z * row.grade / n, ny: 1 / n, nz: row.normal.x * row.grade / n };
+      });
+      for (let i = 1; i < rows.length; i++) {
+        const prev = sections[i - 1], next = sections[i];
+        const r0 = rows[i - 1], r1 = rows[i], start = r0.distance, end = r1.distance;
+        // The asphalt quad is split from the left edge of the first row to the right edge of the next.
+        // A grade change in a bend makes this quad nonplanar; the paint must fold along that same diagonal.
+        const ax = r0.p.x - r0.normal.x * (r0.curb - GUTTER), az = r0.p.z - r0.normal.z * (r0.curb - GUTTER);
+        const cx = r1.p.x + r1.normal.x * (r1.curb - GUTTER), cz = r1.p.z + r1.normal.z * (r1.curb - GUTTER);
+        const dx = cx - ax, dz = cz - az;
+        const sided = (x: number, z: number) => dx * (z - az) - dz * (x - ax);
+        const along = (r: typeof r0, x: number, z: number) => r.normal.z * (x - r.p.x) - r.normal.x * (z - r.p.z);
+        const den0 = along(r0, cx, cz), den1 = along(r1, ax, az);
+        const strip = (lo: number, hi: number) => {
+          const point = (side: 'left' | 'right', f: number) => ({
+            x: lerp(prev[side].x, next[side].x, f), z: lerp(prev[side].z, next[side].z, f), f, u: side === 'left' ? .14 : .58,
+          });
+          const quad = [point('left', lo), point('right', lo), point('right', hi), point('left', hi)];
+          const vertex = (p: typeof quad[number], first: boolean) => {
+            const height = first ? along(r0, p.x, p.z) / den0 : 1 - along(r1, p.x, p.z) / den1;
+            return paint.v(p.x, lerp(prev.y, next.y, height) + .006, p.z,
+              lerp(prev.nx, next.nx, p.f), lerp(prev.ny, next.ny, p.f), lerp(prev.nz, next.nz, p.f), p.u, i % 2 ? p.f : 1 - p.f, tint);
+          };
+          const fan = (ids: number[]) => { for (let k = 2; k < ids.length; k++) upTri(paint, ids[0], ids[k-1], ids[k]); };
+          if (Math.abs(next.y - prev.y) < .0001) { fan(quad.map(p => vertex(p, true))); return; }
+          const first: number[] = [], second: number[] = [];
+          const sign = Math.sign(sided(r0.p.x, r0.p.z));
+          for (let k = 0; k < 4; k++) {
+            const p = quad[k], q = quad[(k + 1) % 4], dp = sign * sided(p.x, p.z), dq = sign * sided(q.x, q.z);
+            const id = vertex(p, dp >= 0);
+            if (dp >= 0) first.push(id);
+            if (dp <= 0) second.push(id);
+            if (dp * dq < 0) {
+              const f = dp / (dp - dq);
+              const cut = vertex({ x: lerp(p.x,q.x,f), z: lerp(p.z,q.z,f), f: lerp(p.f,q.f,f), u: lerp(p.u,q.u,f) }, true);
+              first.push(cut); second.push(cut);
+            }
+          }
+          fan(first); fan(second);
+        };
+        if (!mark.dashed) { strip(0, 1); continue; }
+        const p0 = phaseA + phaseAdvance * start / length, p1 = phaseA + phaseAdvance * end / length;
+        if (p1 - p0 < 0.00001) {
+          if (p0 % REPEAT < 3.5) strip(0, 1);
+          continue;
+        }
+        for (let d = Math.floor(p0 / REPEAT) * REPEAT; d < p1; d += REPEAT) {
+          const lo = Math.max(p0, d), hi = Math.min(p1, d + 3.5);
+          if (hi > lo) strip((lo - p0) / (p1 - p0), (hi - p0) / (p1 - p0));
+        }
+      }
+    }
+  }
+
+  /** Sweep the ordinary street cross section around a bend, sharing stations across materials. */
+  private buildBend(bend: RoadBend, asphalt: Buf, conc: Buf, walks: Map<RoadTypeId, Buf>) {
+    const road = ROAD_TYPES[bend.legs[0].type], finish = new Buf();
+    walks.set(road.id, finish);
+    // Give each side its own running distance: expansion joints keep their spacing on both arcs.
+    const strips = [-1, 1].map(side => {
+      let distance = 0;
+      let last: V2 | undefined;
+      return bend.rows.map(row => {
+        const ox = side * row.normal.x, oz = side * row.normal.z;
+        const edge = row.curb - GUTTER, top = row.y + CURB_REVEAL;
+        const slope = Math.hypot(1, row.grade), nx = -row.grade * row.normal.z / slope, nz = row.grade * row.normal.x / slope;
+        const x = (d: number) => row.p.x + ox * d, z = (d: number) => row.p.z + oz * d;
+        const mid = (row.outer + row.curb) * .5, center = { x: x(mid), z: z(mid) };
+        if (last) distance += Math.hypot(center.x - last.x, center.z - last.z);
+        last = center;
+        const textured = (d: number, y: number, sample: number) =>
+          finish.v(x(d), y, z(d), nx, 1 / slope, nz, .5 + side * sample / road.width, distance / REPEAT, WHITE_TINT);
+        const cv = (d: number, y: number, n: number[], color: [number, number, number]) =>
+          conc.v(x(d), y, z(d), n[0], n[1], n[2], 0, 0, color);
+        const foot = this.bankFoot(x(row.outer), z(row.outer), ox, oz, top, row.y - SURF_LIFT - GROUND_BELOW - .03);
+        const roadEdge = asphalt.v(x(edge), row.y, z(edge), nx, 1 / slope, nz, x(edge) / 14, z(edge) / 14);
+        return {
+          ox, oz, roadEdge,
+          gutter: [textured(edge, row.y, carriageHalf(road)), textured(row.curb, row.y, curbOffset(road))],
+          face: [cv(row.curb, row.y, [-ox, 0, -oz], CURB_FACE), cv(row.curb, top, [-ox, 0, -oz], CURB_FACE)],
+          walk: [textured(row.curb, top, curbOffset(road)), textured(row.outer, top, road.width / 2)],
+          bank: [cv(row.outer, top, foot.normal, BANK_TOP), cv(row.outer + foot.run, foot.yB, foot.footNormal, BANK_FOOT)],
+          skirt: cv(row.outer + foot.run, foot.yB - 1, [ox, 0, oz], BANK_FOOT),
+        };
+      });
+    });
+    for (let i = 1; i < bend.rows.length; i++) {
+      const [left, right] = strips;
+      asphalt.quadN(left[i-1].roadEdge, right[i-1].roadEdge, right[i].roadEdge, left[i].roadEdge, 0, 1, 0);
+      for (const side of strips) {
+        const a = side[i-1], b = side[i];
+        finish.quadN(a.gutter[0], a.gutter[1], b.gutter[1], b.gutter[0], 0, 1, 0);
+        conc.quadN(a.face[0], a.face[1], b.face[1], b.face[0], -b.ox, 0, -b.oz, true);
+        finish.quadN(a.walk[0], a.walk[1], b.walk[1], b.walk[0], 0, 1, 0);
+        conc.quadN(a.bank[0], a.bank[1], b.bank[1], b.bank[0], b.ox, 1, b.oz);
+        conc.quadN(a.bank[1], a.skirt, b.skirt, b.bank[1], b.ox, 0, b.oz, true);
+      }
+    }
+  }
+
+  /** The plain junction disc for ramps, gravel, and connections without room for a curb return. */
   private buildHull(n: RNode, segs: RSeg[], b: Buf, y: number) {
     const pts: V2[] = [{ x: n.x, z: n.z }];
     const edgeHeights: { p: V2; y: number }[] = [];

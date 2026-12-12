@@ -4,7 +4,7 @@
 // free-flowing roads invite more trips.
 import * as THREE from 'three';
 import type { LandmarkId, VehicleKind } from '../contracts';
-import { clamp, closestOnSampled, lerp, locate, norm, sub, V2 } from '../core/math';
+import { add, clamp, closestOnSampled, cross, lerp, locate, mid, norm, scale, sub, V2 } from '../core/math';
 import { fx, Rng } from '../core/rng';
 import { STEP_SECONDS } from '../core/time';
 import { decode, encode, type Json, type Refs } from '../core/snapshot';
@@ -12,7 +12,7 @@ import type { RNode, RoadNetwork, RSeg } from '../roads/network';
 import { carriageHalf, laneOffset, ROAD_TYPES, type RoadType } from '../roads/roadTypes';
 // where cars stop short of a junction (m before the box): behind the crosswalk at the box's edge, and the paint's too
 import { STOP_LINE } from '../roads/roadSection';
-import { armCrossing, crossingStop } from '../roads/roadJunction';
+import { armCrossing, bendGuide, crossingStop } from '../roads/roadJunction';
 import type { Bld, Buildings } from '../sim/buildings';
 import { FIXED_PAINT, randomVehicleKind, VEHICLE_SPECS, VehicleRenderer } from './vehicles';
 import { LANDMARK_EVENTS, type Parking, type WorldSpot } from './parking';
@@ -672,7 +672,7 @@ export class Traffic {
   }
 
   /** extra metres cut off both roads at a bend with no junction box, per node (cleared when the network changes) */
-  private bendCuts = new Map<number, number>();
+  private bendCuts = new Map<number, { inset: number; fitted: ReturnType<typeof bendGuide> }>();
   private stopBacks = new Map<number, number>();
   /** emptied lane and box lists, for the next step's */
   private listPool: Car[][] = [];
@@ -695,35 +695,39 @@ export class Traffic {
   }
 
   /**
-   * Two roads meeting at an angle with no junction box: cars start the turn a
-   * few metres early and finish it a few metres late, so they round the corner
-   * on a curve instead of turning on the spot. 0 for junctions and straight joins.
+   * Distance from the node to the lane's junction mouth. Fitted bends meet the
+   * visible curb at both ends. The other joins retain the network's junction box
+   * and the short approach that lets a car turn through a simply drawn bend.
    */
-  private bendCut(nodeId: number): number {
-    const hit = this.bendCuts.get(nodeId);
+  private laneMouth(seg: RSeg, atA: boolean) {
+    const key = seg.id * 2 + Number(atA);
+    const hit = this.bendCuts.get(key);
     if (hit !== undefined) return hit;
-    let cut = 0;
+    const nodeId = atA ? seg.a : seg.b;
+    const fitted = bendGuide(this.net, nodeId);
+    let cut = fitted?.trim ?? (atA ? seg.trimA : seg.trimB);
     const n = this.net.nodes.get(nodeId);
-    if (n && n.segs.length === 2) {
+    if (!fitted && n && n.segs.length === 2) {
       const [s1, s2] = n.segs.map((id) => this.net.segs.get(id));
       if (s1 && s2) {
         // directions away from the node along each road
         const away = (sg: RSeg) => { const P = sg.samp.pts, atA = sg.a === nodeId; const q = atA ? P[Math.min(P.length - 1, 2)] : P[Math.max(0, P.length - 3)]; return norm({ x: q.x - n.x, z: q.z - n.z }); };
         const a = away(s1), b = away(s2);
         const ang = Math.PI - Math.acos(clamp(a.x * b.x + a.z * b.z, -1, 1)); // 0 = straight on
-        if (ang > 0.12) cut = Math.min(8, 1.5 + ang * 5, s1.length * 0.3, s2.length * 0.3);
+        if (ang > 0.12) cut = Math.max(cut, Math.min(8, 1.5 + ang * 5, s1.length * 0.3, s2.length * 0.3));
       }
     }
-    this.bendCuts.set(nodeId, cut);
-    return cut;
+    const mouth = { inset: cut, fitted };
+    this.bendCuts.set(key, mouth);
+    return mouth;
   }
   /** where a car leaves this road for the next (travel distance) */
   private exitOf(seg: RSeg, dir: 1 | -1): number {
-    return seg.length - Math.max(dir > 0 ? seg.trimB : seg.trimA, this.bendCut(dir > 0 ? seg.b : seg.a));
+    return seg.length - this.laneMouth(seg, dir < 0).inset;
   }
   /** where a car joins this road from a junction (travel distance) */
   private entryOf(seg: RSeg, dir: 1 | -1): number {
-    return Math.max(dir > 0 ? seg.trimA : seg.trimB, this.bendCut(dir > 0 ? seg.a : seg.b));
+    return this.laneMouth(seg, dir > 0).inset;
   }
 
   // ------------------------------------------------------------------ signals
@@ -2025,9 +2029,24 @@ export class Traffic {
     const lane2 = c.turn < 0 ? lanesN - 1 : c.turn > 0 ? 0 : Math.min(c.lane, lanesN - 1);
     const P2 = this.lanePos(nseg, next.dir, this.entryOf(nseg, next.dir), lane2);
     const t1 = f0.t, t2 = P2.t, p2 = P2.p;
-    const d = Math.hypot(p2.x - p0.x, p2.z - p0.z), k = d * 0.42;
-    const c1 = { x: p0.x + t1.x * k, z: p0.z + t1.z * k };
-    const c2 = { x: p2.x - t2.x * k, z: p2.z - t2.z * k };
+    const d = Math.hypot(p2.x - p0.x, p2.z - p0.z);
+    const fitted = this.laneMouth(seg, st.dir < 0).fitted;
+    let firstHandle = d * 0.42, lastHandle = firstHandle;
+    const turnCross = cross(t1, t2);
+    if (fitted && Math.abs(turnCross) > 1e-5) {
+      // Fit both tangent handles through the actual lane midway around the
+      // turn. A single handle length cuts the outside lane across the curb
+      // where a multi-lane approach tapers to one receiving lane.
+      const endOffset = laneOffset(ROAD_TYPES[nseg.type], lane2);
+      const orientation = fitted.from === seg.id ? 1 : -1;
+      const laneMid = add(fitted.mid, scale(fitted.right, orientation * (lat + endOffset) / 2));
+      // At t = 1/2 each tangent handle contributes 3/8 of its displacement.
+      const offset = scale(sub(laneMid, mid(p0, p2)), 8 / 3);
+      firstHandle = cross(offset, t2) / turnCross;
+      lastHandle = cross(offset, t1) / turnCross;
+    }
+    const c1 = { x: p0.x + t1.x * firstHandle, z: p0.z + t1.z * firstHandle };
+    const c2 = { x: p2.x - t2.x * lastHandle, z: p2.z - t2.z * lastHandle };
     return { p0, c1, c2, p2, t1, t2, d, lane2, y0: f0.y, y1: P2.y };
   }
 

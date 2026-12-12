@@ -10,10 +10,10 @@
 // Everything here is render-only geometry, but for where people cross each arm (armCrossing), which the people and
 // the traffic use too. Directions and distances (s along a leg, lateral offsets) are relative
 // to the node; the points in a Corner (curb path, outer edge) are in world metres.
-import { clamp, closestOnSampled, lerp, locate, norm, sub, V2 } from '../core/math';
+import { add, bezPoint, bezTangent, clamp, closestOnSampled, lerp, locate, norm, perp, scale, sub, V2 } from '../core/math';
 import type { RoadNetwork, RSeg } from './network';
 import { carriageHalf, laneOffset, ROAD_TYPES } from './roadTypes';
-import { CAR_CLEAR, CORNER_R_GROW, curbOffset, curbReturnRadius, BAR_DEPTH, FILLET_MIN, NOSE_CLEAR, STOP_GAP, STOP_LINE, ZEBRA_MAX, ZEBRA_MIN, ZEBRA_SETBACK, ZEBRA_STRIDE } from './roadSection';
+import { CAR_CLEAR, CORNER_R_GROW, curbOffset, curbReturnRadius, BAR_DEPTH, FILLET_MIN, NOSE_CLEAR, STOP_GAP, STOP_LINE, SURF_LIFT, ZEBRA_MAX, ZEBRA_MIN, ZEBRA_SETBACK, ZEBRA_STRIDE } from './roadSection';
 
 export interface Leg {
   seg: RSeg;
@@ -77,7 +77,6 @@ export interface Junction {
   corners: Corner[];
 }
 
-const add = (a: V2, b: V2): V2 => ({ x: a.x + b.x, z: a.z + b.z });
 const mul = (a: V2, k: number): V2 => ({ x: a.x * k, z: a.z * k });
 
 function legDirection(net: RoadNetwork, s: RSeg, nodeId: number): V2 {
@@ -407,9 +406,10 @@ export function sidewalkEnds(net: RoadNetwork, seg: RSeg, side: 1 | -1): [number
     return true;
   };
   const tA = seg.trimA ?? 0, tB = seg.trimB ?? 0, half = seg.length / 2;
-  let a = tA > 0 ? tA : 0, b = seg.length - (tB > 0 ? tB : 0);
-  while (a < Math.min(half - 1, tA + 20) && !clearOf(nA, a)) a += 0.5;
-  while (b > Math.max(half + 1, seg.length - tB - 20) && !clearOf(nB, b)) b -= 0.5;
+  const bendA = bendTrim(net, seg.a), bendB = bendTrim(net, seg.b);
+  let a = bendA || Math.max(0, tA), b = seg.length - (bendB || Math.max(0, tB));
+  while (!bendA && a < Math.min(half - 1, tA + 20) && !clearOf(nA, a)) a += 0.5;
+  while (!bendB && b > Math.max(half + 1, seg.length - tB - 20) && !clearOf(nB, b)) b -= 0.5;
   return a < b - 1 ? [a, b] : [half - 0.5, half + 0.5];
 }
 
@@ -481,8 +481,98 @@ export function isSimple(poly: V2[]): boolean {
   return true;
 }
 
-/** Where a leg's ribbon starts along the segment, seen from the node (what visualTrim was, now with the curb returns). */
+/** A transverse section of an ordinary street bend. y is the finished road surface. */
+export interface BendRow {
+  p: V2; normal: V2; y: number; grade: number; curb: number; outer: number; t: number; distance: number;
+}
+export interface RoadBend { legs: [RSeg, RSeg]; trim: number; rows: BendRow[]; }
+
+function bendMouth(seg: RSeg, nodeId: number, trim: number, entering: boolean) {
+  const atA = nodeId === seg.a;
+  const { i, f } = locate(seg.samp, atA ? trim : seg.length - trim);
+  const a = seg.samp.pts[i], b = seg.samp.pts[i + 1];
+  const length = Math.hypot(b.x - a.x, b.z - a.z);
+  if (length < 1e-5) return;
+  const direction = (atA === entering ? -1 : 1) / length;
+  return {
+    p: { x: lerp(a.x, b.x, f), z: lerp(a.z, b.z, f) },
+    tangent: { x: (b.x - a.x) * direction, z: (b.z - a.z) * direction },
+    y: lerp(seg.hs[i], seg.hs[i + 1], f) + SURF_LIFT,
+    grade: (seg.hs[i + 1] - seg.hs[i]) * direction,
+    elevated: lerp(seg.hs[i] - seg.ground[i], seg.hs[i + 1] - seg.ground[i + 1], f) > 2.6,
+  };
+}
+
+function bendPlan(net: RoadNetwork, nodeId: number) {
+  const n = net.nodes.get(nodeId);
+  if (n?.segs.length !== 2) return;
+  const a = net.segs.get(n.segs[0]), b = net.segs.get(n.segs[1]);
+  if (!a || !b || a.over || b.over) return;
+  const ta = ROAD_TYPES[a.type], tb = ROAD_TYPES[b.type];
+  if (!ta.sidewalk || !tb.sidewalk) return;
+  const ua = legDirection(net, a, nodeId), ub = legDirection(net, b, nodeId);
+  const angle = Math.acos(clamp(-ua.x * ub.x - ua.z * ub.z, -1, 1));
+  if (angle < Math.PI / 7 || angle > Math.PI * .78) return;
+  // The innermost sidewalk and its bank need room inside the fitted arc.
+  const radius = Math.max(ta.width, tb.width) * .5 + 4.5;
+  const trim = radius * Math.tan(angle * .5);
+  if (trim > Math.min(a.length, b.length) * .45) return;
+  const start = bendMouth(a, nodeId, trim, true), end = bendMouth(b, nodeId, trim, false);
+  // Switchbacks and raised decks need different cross sections.
+  if (!start || !end || start.elevated || end.elevated || -start.tangent.x * ua.x - start.tangent.z * ua.z < .985 ||
+      end.tangent.x * ub.x + end.tangent.z * ub.z < .985) return;
+  return { a, b, start, end, angle, trim, radius, handle: (4 / 3) * radius * Math.tan(angle * .25) };
+}
+
+/** Centre and normal of the paved midpoint, in the direction from the first leg to the second. */
+export function bendGuide(net: RoadNetwork, nodeId: number) {
+  const plan = bendPlan(net, nodeId);
+  if (!plan) return;
+  const { a, start, end, handle, trim } = plan;
+  const curve = { p0: start.p, p1: add(start.p, scale(start.tangent, handle)),
+    p2: sub(end.p, scale(end.tangent, handle)), p3: end.p };
+  return { trim, from: a.id, mid: bezPoint(curve, .5), right: perp(bezTangent(curve, .5)) };
+}
+
+/** Distance from either end of a rounded bend to its mouth; the same cut is used by drawn roads and driving turns. */
+export function bendTrim(net: RoadNetwork, nodeId: number): number {
+  return bendPlan(net, nodeId)?.trim ?? 0;
+}
+
+/** A rounded, tapered street with the same positions, elevations and tangents as its two ribbons at their seams. */
+export function bendShape(net: RoadNetwork, nodeId: number): RoadBend | null {
+  const plan = bendPlan(net, nodeId);
+  if (!plan) return null;
+  const { a, b, start, end, angle, trim, handle } = plan;
+  const ta = ROAD_TYPES[a.type], tb = ROAD_TYPES[b.type];
+  const handles = (x: number, u: number, y: number, v: number) => [x, x + u * handle, y - v * handle, y];
+  const X = handles(start.p.x, start.tangent.x, end.p.x, end.tangent.x);
+  const Z = handles(start.p.z, start.tangent.z, end.p.z, end.tangent.z);
+  const Y = handles(start.y, start.grade, end.y, end.grade);
+  // Keep the outer sidewalk silhouette within 1.5 cm of an arc. Variable-width turns have
+  // tighter curvature along the taper, so use the largest practical outside radius.
+  const halfWidth = Math.max(ta.width, tb.width) * .5;
+  const outsideRadius = plan.radius + halfWidth;
+  const chordAngle = 2 * Math.acos(1 - .015 / outsideRadius);
+  const rows: BendRow[] = [], steps = Math.min(48, Math.ceil(angle / chordAngle));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps, u = 1 - t;
+    const value = (q: number[]) => u*u*u*q[0] + 3*u*t*(u*q[1] + t*q[2]) + t*t*t*q[3];
+    const derivative = (q: number[]) => u*u*(q[1]-q[0]) + 2*u*t*(q[2]-q[1]) + t*t*(q[3]-q[2]);
+    const dx = derivative(X), dz = derivative(Z), speed = Math.hypot(dx, dz);
+    const p = { x: value(X), z: value(Z) }, last = rows[i - 1];
+    const widthT = t*t*(3 - 2*t);
+    rows.push({ p, normal: { x: -dz / speed, z: dx / speed }, y: value(Y), grade: derivative(Y) / speed,
+      curb: lerp(curbOffset(ta), curbOffset(tb), widthT), outer: lerp(ta.width, tb.width, widthT) * .5,
+      t, distance: last ? last.distance + Math.hypot(p.x - last.p.x, p.z - last.p.z) : 0 });
+  }
+  return { legs: [a, b], trim, rows };
+}
+
+/** Where a leg's ribbon starts along the segment, seen from the node. */
 export function visualTrim(net: RoadNetwork, seg: RSeg, nodeId: number): number {
+  const trim = bendTrim(net, nodeId);
+  if (trim) return trim;
   const J = junctionShape(net, nodeId);
   if (J) for (const L of J.legs) if (L.seg === seg) return L.trim;
   return baseTrim(net, seg, nodeId);

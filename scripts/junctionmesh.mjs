@@ -11,7 +11,8 @@ const opt = (k) => { const i = args.indexOf(k); return i >= 0 ? args[i + 1] : un
 const only = opt('--nodes')?.split(',').map(Number);
 
 import { makeRig } from './lib/roadrig.mjs';
-const { server, THREE, net, rr, ROAD_TYPES, buildMs } = await makeRig();
+import { readSave } from './lib/fixtures.mjs';
+const { server, THREE, NET, MESH, MATH, RJ, RT, net, rr, ROAD_TYPES, buildMs } = await makeRig();
 
 const surfaces = [...rr.typeMeshes.values(), rr.junctionMesh, rr.concMesh];
 for (const m of [...surfaces, rr.crosswalkMesh]) m.updateMatrixWorld(true);
@@ -117,5 +118,149 @@ const poleCount = extent => {
   return count / 3;
 };
 check('lamp pole and arm use 16 shadow triangles at a distance and all 32 up close', poleCount(2000) === 16 && poleCount(100) === 32 && poleGeometry.drawRange.count === fullPole);
+
+// An unequal-width hill bend like Cedar Run's first road. --bend-save permits replay on the actual saved heights.
+const bendNet = new NET.RoadNetwork({ ...net.terrain, h: (x, z) => 11 + .03 * x - .036 * z }, { cut() {} });
+bendNet.map = { id: 'flat' };
+if (opt('--bend-save')) {
+  bendNet.restore(JSON.parse(readSave(opt('--bend-save'))).roads);
+} else {
+  const make = (a, b, type) => bendNet.build(bendNet.snap(a.x, a.z), bendNet.snap(b.x, b.z), MATH.lineCubic(a, b), type);
+  make({x: -78, z: -14}, {x: 0, z: 0}, 'stroad4');
+  make({x: 0, z: 0}, {x: 0, z: -104}, 'twoLane');
+}
+const bendRenderer = new MESH.RoadRenderer(bendNet, { capabilities: { getMaxAnisotropy: () => 4 } });
+const bendNode = [...bendNet.nodes.values()].find(n => n.segs.length === 2 && RJ.bendShape(bendNet, n.id));
+check('unequal street widths have a rounded connection', !!bendNode);
+if (bendNode) {
+  const { legs, trim, rows } = RJ.bendShape(bendNet, bendNode.id);
+  const { conc, j, walk } = bendRenderer.buildNode(bendNode);
+  const sewn = [...walk.values()][0];
+  const nearest = (buf, point) => {
+    let best = Infinity;
+    for (let k = 0; k < buf.pos.length; k += 3)
+      best = Math.min(best, Math.hypot(buf.pos[k] - point[0], buf.pos[k+1] - point[1], buf.pos[k+2] - point[2]));
+    return best;
+  };
+  const section = await server.ssrLoadModule('/src/roads/roadSection.ts');
+  let gap = 0;
+  for (let leg = 0; leg < legs.length; leg++) {
+    const s = legs[leg], seg = bendRenderer.buildSeg(s), atA = s.a === bendNode.id;
+    const F = MESH.RoadRenderer.frame(s, atA ? trim : s.length - trim);
+    const t = ROAD_TYPES[s.type], curb = section.curbOffset(t);
+    for (const sign of [-1, 1]) {
+      for (const [offset, lift, nodeBuffer, segBuffer] of [
+        [curb, 0, conc, seg.conc], [curb, section.CURB_REVEAL, conc, seg.conc],
+        [curb, section.CURB_REVEAL, sewn, seg.surf], [t.width / 2, section.CURB_REVEAL, sewn, seg.surf],
+      ]) {
+        const target = [F.p.x - sign * offset * F.t.z, F.y + section.SURF_LIFT + lift, F.p.z + sign * offset * F.t.x];
+        gap = Math.max(gap, nearest(nodeBuffer, target), nearest(segBuffer, target));
+      }
+    }
+  }
+  check(`both curb faces and sidewalks meet the rendered approach vertices in 3D (maximum gap ${gap.toFixed(6)} m)`, gap < 1e-6);
+  const mesh = buffer => {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(buffer.pos, 3)); geometry.setIndex(buffer.idx);
+    return new THREE.Mesh(geometry, new THREE.MeshBasicMaterial());
+  };
+  const bed = mesh(j), sidewalks = mesh(sewn), ray = new THREE.Raycaster();
+  // Drive the simulation's actual turn from every approaching lane, in both directions.
+  // The mouths are checked separately above. Sample between them to avoid shared-edge roundoff.
+  const { Traffic } = await server.ssrLoadModule('/src/agents/traffic.ts');
+  function checkLanePaths(network, node, legs, asphalt, label) {
+    const traffic = Object.assign(Object.create(Traffic.prototype), { net:network, bendCuts:new Map() });
+    const renderer = Object.assign(Object.create(MESH.RoadRenderer.prototype), { net: network });
+    const approaches = legs.map(leg => {
+      const buffer = renderer.buildSeg(leg).surf, approach = mesh(buffer);
+      approach.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(buffer.uv, 2));
+      approach.userData.road = ROAD_TYPES[leg.type];
+      return approach;
+    });
+    const surfaces = [asphalt, ...approaches];
+    let wheelsOutside = 0, wheelsChecked = 0;
+    for (const [from, to] of [legs, [legs[1], legs[0]]]) {
+      const arriving = {seg:from.id, dir:from.b === node.id ? 1 : -1};
+      const leaving = {seg:to.id, dir:to.a === node.id ? 1 : -1};
+      for (let lane = 0; lane < ROAD_TYPES[from.type].lanesPerDir; lane++) {
+        const car = {path:[arriving, leaving], pi:0, lane};
+        traffic.planTurn(car);
+        const k = traffic.curveFor(car, from, arriving, to, leaving);
+        const path = new THREE.CubicBezierCurve(...[k.p0, k.c1, k.c2, k.p2].map(p => new THREE.Vector2(p.x, p.z)));
+        for (let i = 1; i < 100; i++) {
+          const p = path.getPoint(i / 100), d = path.getTangent(i / 100);
+          for (const offset of [-0.78, 0.78]) {
+            ray.set(new THREE.Vector3(p.x - d.y * offset, Math.max(k.y0,k.y1) + 10, p.y + d.x * offset), down);
+            const hit = ray.intersectObjects(surfaces, false)[0], road = hit?.object.userData.road;
+            if (!hit || (road && Math.abs(hit.uv.x - .5) * road.width > RT.carriageHalf(road) + .003)) wheelsOutside++;
+            wheelsChecked++;
+          }
+        }
+      }
+    }
+    check(`every lane keeps both wheels on the ${label} asphalt (${wheelsOutside}/${wheelsChecked} outside)`, wheelsChecked > 0 && wheelsOutside === 0);
+  }
+  checkLanePaths(bendNet, bendNode, legs, bed, 'four-to-two-lane bend');
+  // The outer lane on a shallower six-to-two taper needs a different handle at each mouth.
+  const wide = new NET.RoadNetwork(net.terrain, { cut() {} });
+  wide.map = { id: 'flat' };
+  const middle = { x: 0, z: 0 };
+  for (const [a, b, type] of [[{ x: -125, z: 0 }, middle, 'stroad6'], [middle, { x: 88, z: 88 }, 'twoLane']]) {
+    wide.build(wide.snap(a.x, a.z), wide.snap(b.x, b.z), MATH.lineCubic(a, b), type);
+  }
+  const wideNode = [...wide.nodes.values()].find(n => n.segs.length === 2);
+  const wideRenderer = Object.assign(Object.create(MESH.RoadRenderer.prototype), { net: wide });
+  checkLanePaths(wide, wideNode, RJ.bendShape(wide, wideNode.id).legs, mesh(wideRenderer.buildNode(wideNode).j), 'six-to-two-lane bend');
+  let miss = 0, probes = 0, heightError = 0;
+  for (let i = 1; i < rows.length; i++) {
+    const a = rows[i-1], b = rows[i];
+    // A midpoint on each shared cross-section tests rendered triangles, their winding and the gap under the walk.
+    for (const side of [-1, 1]) for (const upper of [false, true]) {
+      const lateral = r => side * (upper ? (r.curb + r.outer) / 2 : (r.curb - section.GUTTER) * .75);
+      const x = (a.p.x + a.normal.x*lateral(a) + b.p.x + b.normal.x*lateral(b)) / 2;
+      const z = (a.p.z + a.normal.z*lateral(a) + b.p.z + b.normal.z*lateral(b)) / 2;
+      const y = (a.y + b.y) / 2 + (upper ? section.CURB_REVEAL : 0);
+      ray.set(new THREE.Vector3(x, y + 10, z), new THREE.Vector3(0, -1, 0));
+      const hit = ray.intersectObject(upper ? sidewalks : bed)[0];
+      if (hit) heightError = Math.max(heightError, Math.abs(hit.point.y-y)); else miss++;
+      probes++;
+    }
+  }
+  check(`both sidewalks and asphalt follow the grade throughout the bend (${miss}/${probes} missing, worst height error ${heightError.toFixed(3)} m)`, miss === 0 && heightError < .035);
+  const { Pedestrians } = await server.ssrLoadModule('/src/agents/pedestrians.ts');
+  const snapshot = await server.ssrLoadModule('/src/core/snapshot.ts');
+  const people = new Pedestrians(new THREE.Scene(), bendNet, {}, bendNet.terrain, { list: [] }, 1);
+  const refs = { out: () => undefined, in: () => null };
+  const surfaces = [sidewalks, ...legs.map(s => mesh(bendRenderer.buildSeg(s).surf))];
+  let complete = 0, onFoot = 0, missedWalk = 0, footHeightError = 0;
+  for (const incoming of legs) for (const side of [-1, 1]) for (const lat of [0, -.72]) {
+    const dir = incoming.b === bendNode.id ? 1 : -1;
+    const s = dir > 0 ? incoming.length - trim - .04 : trim + .04;
+    people.peds = [{
+      arch: 0, id: 1, h: -1, look: 0, kind: 'walk', action: 'walk', seg: incoming.id, dir, side, lat, s,
+      speed: 1.5, life: 3000, x: 0, y: 0, z: 0, yaw: 0, phase: 0, label: '',
+    }];
+    people.spawnT = Infinity;
+    people.placeOnSidewalk(people.peds[0]);
+    // Pre-bend saves contained an obsolete serialized kerb cache. Use the actual save codec to load that format.
+    const legacy = people.serialize(refs), part = snapshot.decode(legacy.v, refs);
+    part.kerbCache = new Map([[`${incoming.id}:${side}`, { key: 'old', ab: [0, incoming.length] }]]);
+    people.restore({ ...legacy, v: snapshot.encode(part, refs) }, refs);
+    for (let step = 0; step < 900; step++) {
+      people.step(.12);
+      const p = people.peds[0];
+      if (step === 35) people.restore(people.serialize(refs), refs); // round-trip on the raised return
+      if (!p.go && p.seg !== incoming.id) { complete++; break; }
+      ray.set(new THREE.Vector3(p.x, p.y + 20, p.z), new THREE.Vector3(0, -1, 0));
+      const hit = ray.intersectObjects(surfaces)[0];
+      // On both sides the feet normally sit 2 cm above the sidewalk. A hit on the gutter or road is 12 cm lower.
+      if (!hit || p.crossing || p.kerb) missedWalk++;
+      else footHeightError = Math.max(footHeightError, Math.abs(p.y - hit.point.y - .02));
+      onFoot++;
+    }
+  }
+  check(`eight pedestrian turns including inside/outside companions and a mid-turn reload finish on the raised walks (${complete}/8 complete, ${missedWalk}/${onFoot} misses, ${footHeightError.toFixed(3)} m height error)`,
+    complete === 8 && missedWalk === 0 && footHeightError < .035);
+}
 await server.close();
 process.exit(bad ? 1 : 0);

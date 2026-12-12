@@ -2,14 +2,14 @@
 // outside businesses, commune drum circles, and protesters blocking roads.
 import * as THREE from 'three';
 import type { PersonAction } from '../contracts';
-import { clamp, closestOnSampled, lerp, locate, norm, sub, type V2 } from '../core/math';
+import { clamp, closestOnSampled, closestOnSeg, lerp, locate, norm, sub, type V2 } from '../core/math';
 import { fx, Rng } from '../core/rng';
 import { TOP_SPEED } from '../core/time';
 import { decode, encode, type Json, type Refs } from '../core/snapshot';
 import type { RoadNetwork, RSeg } from '../roads/network';
-import { armCrossing, sidewalkEnds } from '../roads/roadJunction';
+import { armCrossing, bendShape, bendTrim, sidewalkEnds, type RoadBend } from '../roads/roadJunction';
 import { carriageHalf, ROAD_TYPES } from '../roads/roadTypes';
-import { WALK_TOP } from '../roads/roadSection'; // (display height only: the raised sidewalk)
+import { CURB_REVEAL, WALK_TOP } from '../roads/roadSection'; // (display height only: the raised sidewalk)
 import { isZoned, type Bld, type Buildings } from '../sim/buildings';
 import { TUNING } from '../sim/tuning';
 import type { Terrain } from '../world/terrain';
@@ -20,7 +20,7 @@ import type { Communes } from './communes';
 type NewPed = Omit<Ped, 'h' | 'id' | 'look'>;
 
 /** The people system's fields that are not state: what it is wired to and what it draws with. */
-const PEOPLE_NOT_SAVED = new Set(['renderer', 'net', 'b', 'terrain', 'communes', 'rng', 'rnd', 'max', 'hip', 'merch', 'norm', 'group']);
+const PEOPLE_NOT_SAVED = new Set(['renderer', 'net', 'b', 'terrain', 'communes', 'rng', 'rnd', 'max', 'hip', 'merch', 'norm', 'group', 'kerbCache']);
 
 export interface Ped {
   /** this person's number: unique for the session, never reused (follow-cam targets name people by it) */
@@ -54,7 +54,7 @@ export interface Ped {
   targetS?: number;
   label: string;
   /** walking between a door/spot and the ped's place (nobody pops in or out) */
-  go?: { fx: number; fz: number; tx: number; tz: number; t: number; T: number; remove: boolean };
+  go?: { fx: number; fz: number; tx: number; tz: number; fy?: number; ty?: number; t: number; T: number; remove: boolean };
   /** where to walk back to when done (door, camp, curb); walkers find a door */
   home?: V2;
   leaving?: boolean;
@@ -75,7 +75,7 @@ export interface Ped {
   /** seconds spent waiting at the kerb for traffic before crossing */
   kerbWait?: number;
   /** the rest of a walk over a junction: to the crosswalk, over it (`cross`), and on to the next sidewalk */
-  legs?: { x: number; z: number; cross?: { node: number; segs: number[] } }[];
+  legs?: { x: number; z: number; y?: number; cross?: { node: number; segs: number[] } }[];
 }
 
 /** at a junction with no lights, a walker gives up waiting for a gap after this long and steps out anyway (cars stop for them) */
@@ -107,6 +107,16 @@ function sideOf(seg: RSeg, x: number, z: number): 1 | -1 {
   return (x - c.pt.x) * -t.z + (z - c.pt.z) * t.x >= 0 ? 1 : -1;
 }
 
+/** Follow the same transverse sections as the concrete, including the walker's usual keeping-right offset. */
+function bendWalk(bend: RoadBend, incoming: RSeg, hand: number, lat = 0) {
+  const forward = incoming === bend.legs[0], travel = forward ? 1 : -1;
+  const ordered = forward ? bend.rows : bend.rows.slice().reverse();
+  return ordered.map(row => {
+    const keep = Math.min(.45, (row.outer - row.curb) * .22) + lat;
+    const off = travel * (hand * (row.outer + row.curb) / 2 + keep);
+    return { x: row.p.x + row.normal.x * off, z: row.p.z + row.normal.z * off, y: row.y + CURB_REVEAL + .02 };
+  });
+}
 
 /** Distance from point to segment a-b. */
 function ptSeg(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
@@ -171,15 +181,13 @@ export class Pedestrians {
     return this.onCrosswalk.get(`${node}:${seg}`);
   }
   /** where each road's sidewalks end, by `seg:side` (with the junction layout it was worked out for) */
-  private kerbCache = new Map<string, { key: string; ab: [number, number] }>();
+  private kerbCache = new Map<string, [number, number]>();
   /** Where a road's sidewalk on this side ends at each end (roadJunction.ts sidewalkEnds), cached until the junctions change. */
   private kerbs(seg: RSeg, side: 1 | -1): [number, number] {
-    const nA = this.net.nodes.get(seg.a), nB = this.net.nodes.get(seg.b);
-    const key = `${seg.length}|${nA?.segs.join(',')}|${nB?.segs.join(',')}`;
-    const hit = this.kerbCache.get(`${seg.id}:${side}`);
-    if (hit && hit.key === key) return hit.ab;
+    const key = `${seg.id}:${side}`, hit = this.kerbCache.get(key);
+    if (hit) return hit;
     const ab = sidewalkEnds(this.net, seg, side);
-    this.kerbCache.set(`${seg.id}:${side}`, { key, ab });
+    this.kerbCache.set(key, ab);
     return ab;
   }
 
@@ -216,6 +224,7 @@ export class Pedestrians {
   }
 
   constructor(scene: THREE.Scene, private net: RoadNetwork, private b: Buildings, private terrain: Terrain, private communes: Communes, private max: number) {
+    net.events.on('changed', () => this.kerbCache.clear());
     this.renderer = new PeopleRenderer(scene, max);
     this.hip = hippies();
     this.norm = normies();
@@ -264,12 +273,52 @@ export class Pedestrians {
     for (const p of this.peds) if (p.h >= 0) this.renderer.remove(p.h);
     const part = decode<Record<string, unknown>>(d.v, refs);
     const self = this as unknown as Record<string, unknown>;
-    for (const k of Object.keys(part)) self[k] = part[k];
+    for (const k of Object.keys(part)) if (k !== 'kerbCache') self[k] = part[k];
+    this.kerbCache.clear();
     this.rng.state = d.rng;
     // (not drawn until draw() finds them near the camera; a save from before people had a look gets one now)
-    for (const p of this.peds) { p.h = -1; p.look ??= Math.floor(fx.float() * 1e6); }
+    for (const p of this.peds) {
+      p.h = -1;
+      p.look ??= Math.floor(fx.float() * 1e6);
+      if ('kerbCache' in part) this.restoreOldBendWalk(p);
+    }
   }
   private readonly rnd = () => this.rng.float();
+
+  /** A legacy walker may already be inside the part of an approach replaced by a rounded corner. */
+  private restoreOldBendWalk(p: Ped) {
+    if (p.kind !== 'walk' || p.leaving || p.go?.remove ||
+        (p.go && p.home && p.go.fx === p.home.x && p.go.fz === p.home.z)) return;
+    const seg = this.net.segs.get(p.seg);
+    if (!seg) return;
+    const id = [seg.a, seg.b].find(node => (node === seg.a ? p.s : seg.length - p.s) < bendTrim(this.net, node));
+    const bend = id === undefined ? null : bendShape(this.net, id);
+    if (!bend) return;
+    const other = bend.legs.find(s => s !== seg)!;
+    const departing = (seg.a === id) === (p.dir === 1), dst = departing ? seg : other;
+    const hand = p.side * p.dir, path = bendWalk(bend, departing ? other : seg, hand, p.lat);
+    const old = { x: p.x, z: p.z };
+    p.seg = dst.id;
+    p.dir = dst.a === id ? 1 : -1;
+    p.side = (p.dir * hand) as 1 | -1;
+    p.s = p.dir > 0 ? bend.trim + .5 : dst.length - bend.trim - .5;
+    this.placeOnSidewalk(p);
+    path.push({ x: p.x, y: p.y, z: p.z });
+    let nearest = Infinity, next = 1;
+    for (let i = 1; i < path.length; i++) {
+      const hit = closestOnSeg(old, path[i-1], path[i]);
+      if (hit.d >= nearest) continue;
+      nearest = hit.d; next = i;
+      p.x = hit.pt.x; p.z = hit.pt.z; p.y = lerp(path[i-1].y, path[i].y, hit.t);
+    }
+    const leg = path[next];
+    if (next + 1 < path.length) p.legs = path.slice(next + 1); else delete p.legs;
+    delete p.kerb; delete p.kerbWait; delete p.crossing;
+    this.goTo(p, p.x, p.z, leg.x, leg.z, false, leg.y);
+    p.go!.T = Math.max(.05, Math.hypot(p.x - leg.x, p.z - leg.z) / Math.max(.8, p.speed));
+    this.put(p, p.x, p.y, p.z, p.yaw, 'walk', p.phase);
+    p.pose0!.set(p.pose!);
+  }
 
   /**
    * One fixed step of `dt` game seconds. (The clocks below were written in real seconds at a speed; they run at the pace they had at top speed.)
@@ -359,7 +408,7 @@ export class Pedestrians {
         const u = Math.min(1, g.t / g.T);
         p.x = lerp(g.fx, g.tx, u);
         p.z = lerp(g.fz, g.tz, u);
-        p.y = this.terrain.h(p.x, p.z) + 0.06;
+        p.y = g.ty === undefined ? this.terrain.h(p.x, p.z) + 0.06 : lerp(g.fy!, g.ty, u);
         if (gd > 0.2) p.yaw = Math.atan2(g.tx - g.fx, g.tz - g.fz);
         p.ryaw = p.yaw;
         if (u >= 1) {
@@ -378,8 +427,8 @@ export class Pedestrians {
           if (leg) {
             if (!p.legs!.length) delete p.legs;
             const d = Math.hypot(leg.x - p.x, leg.z - p.z);
-            this.goTo(p, p.x, p.z, leg.x, leg.z, false);
-            p.go!.T = Math.max(0.4, d / Math.max(0.8, p.speed));
+            this.goTo(p, p.x, p.z, leg.x, leg.z, false, leg.y);
+            p.go!.T = Math.max(leg.y === undefined ? 0.4 : 0.05, d / Math.max(0.8, p.speed));
             this.put(p, p.x, p.y, p.z, p.ryaw ?? p.yaw, 'walk', p.phase);
             continue;
           }
@@ -424,6 +473,7 @@ export class Pedestrians {
           // Not over an arm whose kerbs sit well back from the box (a sharp corner:
           // the cars there don't stop short of them).
           const hand0 = p.side * p.dir;
+          const bend = node?.segs.length === 2 ? bendShape(this.net, nodeId) : null;
           const route = (nid: number) => {
             const ns = this.net.segs.get(nid);
             if (!ns) return null;
@@ -431,6 +481,12 @@ export class Pedestrians {
             const [nA, nB] = this.kerbs(ns, (hand0 * dir) as 1 | -1);
             const t = { ...p, seg: nid, dir, side: (hand0 * dir) as 1 | -1, s: dir > 0 ? nA + 0.5 : nB - 0.5 };
             this.placeOnSidewalk(t as Ped);
+            if (bend) {
+              const legs = bendWalk(bend, seg, hand0, p.lat);
+              const first = legs.shift()!;
+              legs.push({ x: t.x, y: t.y, z: t.z });
+              return { arms: [], legs: legs as NonNullable<Ped['legs']>, tx: first.x, tz: first.z, ty: first.y };
+            }
             const arms = this.armsCrossed(nodeId, p.x, p.z, t.x, t.z);
             if (!arms.length) return { arms, legs: [] as NonNullable<Ped['legs']>, tx: t.x, tz: t.z };
             if (arms.length > 1) return null;
@@ -447,7 +503,10 @@ export class Pedestrians {
             if (this.armsCrossed(nodeId, p.x, p.z, n1.x, n1.z).length || this.armsCrossed(nodeId, n2.x, n2.z, t.x, t.z).length) return null;
             return { arms, legs: [{ x: n2.x, z: n2.z, cross: { node: nodeId, segs: arms } }, { x: t.x, z: t.z }], tx: n1.x, tz: n1.z };
           };
-          const opts = (node ? node.segs.filter((id) => id !== seg.id) : []).filter((id) => route(id));
+          const opts = (node?.segs ?? []).flatMap(id => {
+            const rt = id !== seg.id && route(id);
+            return rt ? [{ id, rt }] : [];
+          });
           if (!opts.length) {
             // dead end: turn round on the same sidewalk (stepping over to keep right)
             const fx = p.x, fz = p.z;
@@ -462,32 +521,31 @@ export class Pedestrians {
               continue;
             }
           } else {
-            const nid = opts[Math.floor(this.rnd() * opts.length)];
+            const { id: nid, rt } = opts[Math.floor(this.rnd() * opts.length)];
             const ns = this.net.segs.get(nid)!;
             // the side is relative to the road's direction: keep the walker on
             // their own hand (they used to pop across the street at corners)
             const hand = p.side * p.dir;
-            const fx = p.x, fz = p.z;
+            const fx = p.x, fy = p.y, fz = p.z;
             p.seg = nid;
             p.dir = ns.a === nodeId ? 1 : -1;
             p.side = (hand * p.dir) as 1 | -1;
             const [nA, nB] = this.kerbs(ns, p.side);
             p.s = p.dir > 0 ? nA + 0.5 : nB - 0.5;
-            // (worked out from where they stand, before they're moved onto the next road)
-            const rt = route(nid);
             this.placeOnSidewalk(p);
             // over a crosswalk: round the corner to the kerb they'll step off, and wait there (p.kerb, when they
             // get there): waiting here, back at the corner, they were let go by a car that was about to set off, and it was
             // past its line by the time they'd walked round to the kerb and stepped out
-            const tx = rt ? rt.tx : p.x, tz = rt ? rt.tz : p.z;
+            const { tx, tz } = rt;
             p.action = 'walk';
             // round the corner (or over the crosswalk) on foot
             const gd = Math.hypot(tx - fx, tz - fz);
-            if (rt?.legs.length) p.legs = rt.legs.map((l) => ({ ...l }));
+            if (rt.legs.length) p.legs = rt.legs;
             if (gd > 0.3 || p.legs) {
-              this.goTo(p, fx, fz, tx, tz, false);
+              p.y = fy;
+              this.goTo(p, fx, fz, tx, tz, false, rt.ty);
               const go = (p as Ped).go as Ped['go'];
-              if (go) go.T = Math.max(0.4, gd / Math.max(0.8, p.speed));
+              if (go) go.T = Math.max(rt.ty === undefined ? 0.4 : 0.05, gd / Math.max(0.8, p.speed));
               continue;
             }
           }
@@ -543,12 +601,13 @@ export class Pedestrians {
   }
 
   /** Start a short walk from (fx,fz) to (tx,tz). */
-  private goTo(p: Ped | NewPed, fx: number, fz: number, tx: number, tz: number, remove: boolean) {
+  private goTo(p: Ped | NewPed, fx: number, fz: number, tx: number, tz: number, remove: boolean, ty?: number) {
     const d = Math.hypot(tx - fx, tz - fz);
     p.go = { fx, fz, tx, tz, t: 0, T: Math.max(0.4, d / 1.3), remove };
     p.x = fx;
     p.z = fz;
-    p.y = this.terrain.h(fx, fz) + 0.06;
+    if (ty !== undefined) { p.go.fy = p.y; p.go.ty = ty; }
+    else p.y = this.terrain.h(fx, fz) + 0.06;
   }
 
   /** Time's up: walk somewhere believable and disappear there. false = remove now. */

@@ -2,11 +2,14 @@ import dayUrl from './storefront/day.webp';
 import nightUrl from './storefront/night.webp';
 import gymDayUrl from './storefront/fitness-day.webp';
 import gymNightUrl from './storefront/fitness-night.webp';
+import leasingDayUrl from './bakes/leasing-day.webp';
+import leasingNightUrl from './bakes/leasing-night.webp';
 import hvacUrl from './bakes/hvac-deck.webp';
 import ticketRoomUrl from './bakes/county-ticket-room.webp';
 import broadleafUrl from './bakes/broadleaf.webp';
 
-const urls = { day: dayUrl, night: nightUrl, gymDay: gymDayUrl, gymNight: gymNightUrl, hvac: hvacUrl, broadleaf: broadleafUrl, ticketRoom: ticketRoomUrl };
+const urls = { day: dayUrl, night: nightUrl, gymDay: gymDayUrl, gymNight: gymNightUrl,
+  lobbyDay: leasingDayUrl, lobbyNight: leasingNightUrl, hvac: hvacUrl, broadleaf: broadleafUrl, ticketRoom: ticketRoomUrl };
 type Bake = keyof typeof urls;
 const images: Partial<Record<Bake, HTMLImageElement>> = {};
 
@@ -26,6 +29,7 @@ export async function loadBakedFacades() {
 
 export function broadleafSprays() { return images.broadleaf; }
 export function ticketRoom() { return images.ticketRoom; }
+export function leasingRoom(night: boolean) { return night ? images.lobbyNight : images.lobbyDay; }
 
 /** The jambs hide portions of one continuous room across both four-metre bays. */
 export function paintShopInterior(ctx: CanvasRenderingContext2D, x: number, emissive: boolean, fitness: boolean) {

@@ -28,7 +28,19 @@ export function towerShaft(p: Plate, form: TowerForm): Plate {
 /** Existing atlas materials, a ground-floor shopfront and a low stone cornice. */
 export function towerPodium(mb: MB, p: Plate, height: number, shop: Mat, brick: Mat) {
   const { x0, x1, z0, z1 } = p;
-  mb.box(x0, x1, 0, 4, z0, z1, { f: shop, side: brick, top: null });
+  mb.box(x0, x1, 0, 4, z0, z1, { f: null, side: brick, top: null });
+  // A wide podium used to repeat the same neon sign, cash desk and sale
+  // placard every eight metres. Keep one connected room behind each bay.
+  const count = Math.max(1, Math.round((x1 - x0) / 8));
+  const bay = (x1 - x0) / count;
+  const phase = (shop.ph ?? 0) % count;
+  for (let i = 0; i < count; i++) {
+    const tenant = (i + phase) % count;
+    const room = tenant === 0 ? { ...shop, tw: 0, ph: 0 }
+      : tenant === 1 ? M('fitnessFront', 0, 0)
+      : M('podium', 16, 4, tenant === 2 ? 0xb3c1be : 0xe2d3b9, { bays: 4, ph: tenant === 2 ? 0 : 2 });
+    mb.panelZ(x0+(i+.5)*bay, z1, bay, 0, 4, room);
+  }
   mb.box(x0, x1, 4, height - 0.35, z0, z1, { side: brick, top: null });
   // The cornice stays inside the old lot bounds; the wall below is recessed.
   const trim = M('plain', 0, 0, 0xcac1ac);

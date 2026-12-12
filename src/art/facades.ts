@@ -2,7 +2,7 @@
 // small emissive bits. Scale notes (meters per tile) live next to each tile;
 // the building generators use the same numbers (see buildings/mats.ts).
 import { defTile, Layer } from './atlas';
-import { drawHvacDeck } from './bakedFacades';
+import { drawHvacDeck, leasingRoom } from './bakedFacades';
 import { registerShopWindows } from './shopWindows';
 import { Ctx, rngFor, speckle, grime, rr, circle, ellipse, stripes, drawText, textFit, linesFit, F, mix, shade, star, gradV } from './draw';
 import type { Rng } from '../core/rng';
@@ -901,47 +901,61 @@ export function registerFacades() {
       }
     }
   }, true);
-  // podium: ground floor retail of a 5-over-1, 4 bays x 1 floor, 4m x 4.5m
-  wall('podium', 512, 256, (c, w, h, L) => {
-    const rw = rngFor('podium:w');
-    if (L === 'a') {
-      fill(c, w, h, '#5b5e62');
-      c.fillStyle = '#2c2e31';
-      c.fillRect(0, 0, w, 26);
-    }
-    const labels = ['FOR LEASE', 'COMING SOON: ARTISANAL SOMETHING', 'FOR LEASE', 'LEASING OFFICE'];
-    for (let i = 0; i < 4; i++) {
-      const x = i * 128 + 10;
-      const lit = rw.float() < 0.5;
-      if (L === 'e') {
-        if (lit) litPane(c, x + 4, 44, 100, 190, '#ffc882');
-        continue;
-      }
-      c.fillStyle = '#7d8084';
-      c.fillRect(x - 10, 26, 10, h);
-      const g = c.createLinearGradient(x, 40, x + 60, 240);
-      g.addColorStop(0, '#6d8394');
-      g.addColorStop(1, '#1b252e');
-      c.fillStyle = g;
-      c.fillRect(x, 40, 108, 200);
-      c.fillStyle = '#1b1c1e';
-      c.fillRect(x, 40, 108, 4);
-      c.fillRect(x + 53, 40, 3, 200);
-      c.fillRect(x, 150, 108, 3);
-      const lab = labels[i];
-      if (lab === 'FOR LEASE') {
-        c.fillStyle = '#f4f1ea';
-        c.fillRect(x + 20, 90, 70, 44);
-        linesFit(c, ['FOR LEASE', '555-0199'], x + 22, 92, 66, 40, { family: F.sans, weight: 900, color: '#b3202a' });
-      } else if (lab.startsWith('COMING')) {
-        c.fillStyle = '#efe6cf';
-        c.fillRect(x + 6, 70, 96, 60);
-        linesFit(c, ['COMING SOON', 'ARTISANAL', 'SOMETHING'], x + 8, 72, 92, 56, { family: F.block, color: '#111' });
-      } else {
-        linesFit(c, ['LEASING', 'OFFICE'], x + 14, 60, 80, 36, { family: F.sans, weight: 800, color: '#f4f1ea' });
+  // Two rooms behind four bays. Keep the frame and paper notices opaque
+  // in the light map as well, even where a pendant sits directly behind one.
+  wall('podium', 512, 256, (c, w, h, layer) => {
+    const night = layer === 'e', room = leasingRoom(night);
+    const rect = (x: number, y: number, width: number, height: number, color: string) => {
+      c.fillStyle = color;
+      c.fillRect(x, y, width, height);
+    };
+    fill(c,w,h,night ? '#080807' : '#383e40');
+    if (room) {
+      c.save();
+      c.globalAlpha = night ? .76 : .95;
+      c.drawImage(room, 0, 28, w, h-42);
+      c.restore();
+    } else {
+      for (let i=0; i<4; i++) {
+        rect(i*128,28,128,h-42,night ? '#261d18' : '#354951');
+        if (night && i%2) litPane(c,i*128+7,42,112,182,'#aa7950');
       }
     }
-  }, true);
+    const shade = c.createLinearGradient(0,28,0,h-14);
+    shade.addColorStop(0,'rgba(7,17,23,.55)');
+    shade.addColorStop(.33,'rgba(7,17,23,.06)');
+    shade.addColorStop(.8,'rgba(7,17,23,.12)');
+    shade.addColorStop(1,'rgba(7,17,23,.57)');
+    c.fillStyle = shade;
+    c.fillRect(0,28,w,h-42);
+    const seal = night ? '#070706' : '#182123';
+    const bronze = night ? '#141312' : '#796b57';
+    rect(0,21,w,10,seal);
+    rect(0,26,w,2,bronze);
+    rect(0,71,w,5,seal);
+    rect(0,72,w,1,bronze);
+    rect(0,h-17,w,7,seal);
+    rect(0,h-12,w,2,bronze);
+    for (let i=0; i<4; i++) {
+      const x = i*128;
+      rect(x,0,5,h,seal);
+      rect(x+1,0,1.5,h,bronze);
+      rect(x+65,31,2,h-48,seal);
+      rect(x+65,31,.75,h-48,bronze);
+      // A brass pull on one of each pair of doors.
+      if (i%2) {
+        rect(x+69,126,3,49,seal);
+        rect(x+70,126,1,47,night ? '#655440' : '#f6dca3');
+      }
+      const px = x + (i===1 || i===2 ? 78 : 12);
+      rect(px+6,76,.9,17,seal);
+      rect(px+35,76,.9,17,seal);
+      rect(px-1,91,44,34,seal);
+      rect(px,92,42,32,night ? '#534637' : '#f0eadb');
+      const words = i===1 ? ['COMING SOON', 'ARTISANAL', 'SOMETHING'] : i===3 ? ['LEASING', 'OFFICE'] : ['FOR LEASE', '555-0199'];
+      linesFit(c,words,px+2,94,38,28,{family:F.block,color:night ? '#100f0e' : i%2 ? '#162932' : '#972a25'});
+    }
+  }, true, 1, 1);
   // midrise: 4 bays x 4 floors, 3.2m x 3.2m precast with punched windows + AC units
   wall('midrise', 512, 512, (c, w, h, L) => {
     const rw = rngFor('midrise:w');
